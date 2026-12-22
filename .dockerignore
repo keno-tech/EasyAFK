@@ -11,3 +11,8 @@ logs/
 *.cookie
 .env
 .env.*
+**/cookies
+**/identity
+**/supervisor-state.json
+**/*.log
+.envrc

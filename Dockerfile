@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS dev
 
 ENV DEBIAN_FRONTEND=noninteractive \
     RUSTUP_HOME=/usr/local/rustup \
@@ -50,7 +50,12 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
     --default-toolchain stable \
     --profile minimal \
     -c rustfmt,clippy \
-    && rustup toolchain install nightly --profile minimal -c clippy \
+    && chmod -R a+rX "$RUSTUP_HOME" "$CARGO_HOME"
+
+WORKDIR /work
+
+FROM dev AS ci
+RUN rustup toolchain install nightly --profile minimal -c clippy \
     && cargo install cargo-fuzz --locked \
     && chmod -R a+rX "$RUSTUP_HOME" "$CARGO_HOME"
 

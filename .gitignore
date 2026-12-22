@@ -42,3 +42,9 @@ logs/
 *~
 .vscode/
 .idea/
+
+# Profile stores and supervisor state, including custom roots
+cookies
+identity
+supervisor-state.json
+.envrc

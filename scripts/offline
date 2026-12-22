@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Stream tracked source to the Docker daemon, including on remote contexts.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=tonic-local:dev
+cache=tonic-dev-cache
+args=(--rm -i --user 1000:1000 --cap-drop ALL --security-opt=no-new-privileges
+      -v "$cache:/cache" -e HOME=/tmp -e CARGO_HOME=/cache/cargo
+      -e CARGO_TARGET_DIR=/cache/target -e CARGO_BUILD_JOBS=4 -w /tmp)
+case "${1:-test}" in
+  setup)
+    docker build --target dev -t "$image" - < Dockerfile
+    docker volume create "$cache" >/dev/null
+    docker run --rm --network none -v "$cache:/cache" "$image" chown 1000:1000 /cache
+    git archive HEAD Cargo.toml Cargo.lock crates |
+      docker run "${args[@]}" "$image" sh -ec 'tar xf -; cargo fetch --locked'
+    exit
+    ;;
+  test|smoke|demo|native) mode="${1:-test}" ;;
+  *) echo 'Usage: scripts/offline [setup|test|smoke|demo|native]' >&2; exit 2 ;;
+esac
+status=$(git submodule status --recursive)
+if grep -q '^[+U-]' <<<"$status"; then
+  echo 'Check submodule changes and run git submodule update --init --recursive' >&2
+  exit 1
+fi
+# Read dependencies from Git objects. Bionic has headers differing only
+# by case, so a macOS working tree may have the wrong bytes for one of them.
+{
+  git ls-files -z -- Cargo.toml Cargo.lock crates native patches |
+    COPYFILE_DISABLE=1 tar -cf - --null -T -
+  git submodule foreach --quiet --recursive 'git archive --prefix="$displaypath/" HEAD'
+} |
+  docker run "${args[@]}" --network none "$image" bash -euc '
+    mkdir /tmp/tonic
+    cd /tmp/tonic
+    tar --ignore-zeros -xf -
+    case "$1" in
+      native)
+        cmake -S native -B /tmp/build -G Ninja -DCMAKE_C_COMPILER=clang \
+          -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DTONIC_BUILD_NATIVE_TESTS=ON
+        cmake --build /tmp/build -j4 --target tonic_native_test tonic_headless_test tonic_foreign_alloc_test tonic_x11_test
+        ctest --test-dir /tmp/build --output-on-failure -E tonic_x11_test
+        TONIC_X11_REQUIRE=1 xvfb-run -a ctest --test-dir /tmp/build -R tonic_x11_test --output-on-failure
+        echo "Native checks passed."
+        ;;
+      demo)
+        cargo test --frozen -p tonic-supervisor --test supervisor concurrent_instances_are_isolated_and_answer_independent_ipc -- --exact
+        ;;
+      test)
+        cargo test --frozen --workspace
+        cargo run --frozen -p tonic-runtime -- --smoke
+        ;;
+      smoke) cargo run --frozen -p tonic-runtime -- --smoke ;;
+    esac
+  ' offline "$mode"
