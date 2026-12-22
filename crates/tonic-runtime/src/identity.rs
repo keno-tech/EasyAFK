@@ -1,14 +1,7 @@
-//! Who is signed in, kept across restarts and queryable from a cookie.
-//!
-//! Adapted from Cordial's `identity.rs` (GPL-3.0-or-later), with the desktop
-//! Secret Service stripped in favour of Tonic's owner-only profile file store.
-//! Headless CI has no prior GUI `DID_LOG_IN`, so
-//! [`adopt_from_cookie_with_rotation`] can ask
-//! `users.roblox.com/v1/users/authenticated` with an injected
-//! `.ROBLOSECURITY` cookie when no cached identity exists. User ids,
-//! usernames and cookies are never logged.
+//! Process-local identity records. No legacy session files are read or written.
+//! Adapted from Cordial (GPL-3.0-or-later).
 
-use crate::secret_file;
+use crate::session_store;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -79,7 +72,7 @@ pub fn path() -> PathBuf {
 }
 
 pub fn where_kept() -> String {
-    secret_file::where_kept(&crate::profile::active(), FILE)
+    "process memory".into()
 }
 
 fn from_fields(v: &serde_json::Value) -> Option<Identity> {
@@ -184,7 +177,7 @@ pub fn fetch_authenticated_with_rotation(
 }
 
 pub fn load(dir: &Path) -> Option<Identity> {
-    let text = secret_file::load(dir, FILE)?;
+    let text = session_store::load(dir, FILE)?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     if v.get("schema").and_then(|s| s.as_u64()) != Some(SCHEMA) {
         return None;
@@ -204,11 +197,11 @@ pub fn save(dir: &Path, id: &Identity) -> std::io::Result<()> {
         "hasRobloxSubscription": id.has_subscription,
         "countryCode": id.country_code,
     });
-    secret_file::save(dir, FILE, &format!("{body}\n"))
+    session_store::save(dir, FILE, &format!("{body}\n"))
 }
 
 pub fn erase(dir: &Path) -> std::io::Result<()> {
-    secret_file::erase(dir, FILE)
+    session_store::erase(dir, FILE)
 }
 
 fn publish(id: &Identity) {
@@ -262,7 +255,7 @@ pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
     }
 }
 
-/// Everything an explicit sign-out removes from disk and in-memory state.
+/// Everything an explicit sign-out removes from process memory.
 fn logout_in(dir: &Path) {
     // Erase the stored .ROBLOSECURITY/session cookies even when identity
     // persistence itself is disabled; sign-out must never leave a replayable
@@ -416,7 +409,6 @@ pub fn listen() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const SAMPLE: &str = r#"{"username":"testuser","membershipType":2,"isUnder13":false,
         "hasRobloxSubscription":true,"countryCode":"AU","userId":12345,"displayName":"Test User"}"#;
@@ -484,11 +476,8 @@ mod tests {
         save(&dir, &id).unwrap();
         let read = load(&dir).expect("a saved identity must come back");
         assert_eq!(read, id);
-        let mode = std::fs::metadata(dir.join(FILE))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o177, 0);
+        assert!(!dir.join(FILE).exists());
+        erase(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

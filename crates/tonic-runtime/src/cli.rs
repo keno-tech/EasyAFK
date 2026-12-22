@@ -31,7 +31,7 @@ engine options:
                                galaxy-s23, galaxy-tab-s9, oneplus-11
   --control-socket <path>      Unix control socket (default: <profile>/control.sock)
   --join-url <url>             roblox:// or roblox-player:// link to deliver
-  --cookie-env <VAR>           environment variable holding .ROBLOSECURITY
+  --cookie-stdin               read one session value from a private pipe\n  --cookie-env <VAR>           environment variable holding .ROBLOSECURITY
   --graphics-mode <mode>       minimal | cpu-render (default: minimal)
       minimal is strictly offscreen/surfaceless. cpu-render uses Mesa
       llvmpipe in an X11/Wayland window when DISPLAY or WAYLAND_DISPLAY is
@@ -89,6 +89,7 @@ pub struct EngineOptions {
     pub control_socket: Option<std::path::PathBuf>,
     pub join_url: Option<JoinUrl>,
     pub cookie_env: Option<String>,
+    pub cookie_stdin: bool,
     pub graphics: GraphicsConfig,
     pub metrics_interval: u64,
     pub perf_threads: bool,
@@ -208,6 +209,7 @@ fn parse_engine(first: String, iter: &mut ArgIter<'_>) -> Result<Command, String
     let mut control_socket = None;
     let mut join_url = None;
     let mut cookie_env = None;
+    let mut cookie_stdin = false;
     let mut graphics_mode = GraphicsMode::Minimal;
     let mut fps = graphics::DEFAULT_FPS;
     let mut viewport = (
@@ -268,6 +270,7 @@ fn parse_engine(first: String, iter: &mut ArgIter<'_>) -> Result<Command, String
                 let raw = value(iter, "--join-url")?;
                 join_url = Some(crate::deeplink::validate(&raw)?);
             }
+            "--cookie-stdin" => cookie_stdin = true,
             "--cookie-env" => {
                 let var = value(iter, "--cookie-env")?;
                 if var.is_empty() || var.contains('=') {
@@ -382,6 +385,9 @@ fn parse_engine(first: String, iter: &mut ArgIter<'_>) -> Result<Command, String
             other => return Err(format!("unrecognised argument: {other}")),
         }
     }
+    if cookie_stdin && cookie_env.is_some() {
+        return Err("choose one session input".into());
+    }
     let lib_dir = lib_dir.ok_or("--lib-dir is required")?;
     let graphics = GraphicsConfig::resolve(
         graphics_mode,
@@ -402,6 +408,7 @@ fn parse_engine(first: String, iter: &mut ArgIter<'_>) -> Result<Command, String
         control_socket,
         join_url,
         cookie_env,
+        cookie_stdin,
         graphics,
         metrics_interval,
         perf_threads,
@@ -489,6 +496,20 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn session_input_is_exclusive() {
+        let opts = args(&["--lib-dir", "/lib", "--cookie-stdin"]);
+        assert!(matches!(parse_args(&opts), Ok(Command::Engine(e)) if e.cookie_stdin));
+        for flags in [
+            ["--cookie-env", "TEST", "--cookie-stdin"],
+            ["--cookie-stdin", "--cookie-env", "TEST"],
+        ] {
+            let mut both = args(&["--lib-dir", "/lib"]);
+            both.extend(args(&flags));
+            assert!(parse_args(&both).is_err());
+        }
     }
 
     #[test]

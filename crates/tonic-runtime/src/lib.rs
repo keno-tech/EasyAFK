@@ -39,6 +39,7 @@ pub mod roblox_abi;
 pub mod roblox_api;
 pub mod screenshot;
 mod secret_file;
+mod session_store;
 pub mod sha256;
 pub mod storage;
 pub mod stubs;

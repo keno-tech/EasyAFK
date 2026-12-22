@@ -1,10 +1,7 @@
-//! Engine cookie jar persistence and headless cookie injection.
-//!
-//! Adapted from Cordial's `cookies.rs` (GPL-3.0-or-later), with the desktop
-//! Secret Service/keyring stripped in favour of Tonic's owner-only profile
-//! file store. Never logs a cookie value: only hosts, counts and byte lengths.
+//! Process-local cookies records. No legacy session files are read or written.
+//! Adapted from Cordial (GPL-3.0-or-later).
 
-use crate::secret_file;
+use crate::session_store;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -50,7 +47,7 @@ pub fn path() -> PathBuf {
 }
 
 pub fn where_kept() -> String {
-    path().display().to_string()
+    "process memory".into()
 }
 
 /// Reject cookie values that could smuggle a header separator or log line.
@@ -190,7 +187,7 @@ fn unescape(v: &str) -> String {
 }
 
 pub fn load(dir: &Path) -> Vec<(String, Jar)> {
-    let Some(text) = secret_file::load(dir, FILE) else {
+    let Some(text) = session_store::load(dir, FILE) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -210,7 +207,7 @@ pub fn load(dir: &Path) -> Vec<(String, Jar)> {
         out.push((host.to_string(), Jar::from_stored(jar)));
     }
     if stale > 0 {
-        println!("  [cookies] discarded {stale} record(s) in an obsolete on-disk format");
+        println!("  [cookies] discarded {stale} record(s) in an obsolete format");
     }
     out
 }
@@ -225,7 +222,7 @@ pub fn save(dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
         writeln!(body, "{host}\t{}", escape(jar.expose()))
             .expect("writing to a String cannot fail");
     }
-    secret_file::save(dir, FILE, &body)
+    session_store::save(dir, FILE, &body)
 }
 
 /// Remove the saved session and discard every in-memory cookie record so a
@@ -241,7 +238,7 @@ pub fn erase(dir: &Path) -> std::io::Result<()> {
     if let Ok(mut observed) = OBSERVED.lock() {
         observed.clear();
     }
-    secret_file::erase(dir, FILE)
+    session_store::erase(dir, FILE)
 }
 
 /// A fresh login re-enables cookie persistence after an earlier sign-out.
@@ -252,7 +249,7 @@ pub fn note_login() {
 
 /// Whether a flush that started at `epoch` has been overtaken by a sign-out.
 /// Checked under [`PERSIST_LOCK`] immediately before saving so a flush already
-/// querying the engine cannot write the signed-out session back to disk.
+/// querying the engine cannot write the signed-out session back to the session store.
 fn flush_superseded(epoch: u64) -> bool {
     SIGNED_OUT.load(Ordering::Acquire) || SIGN_OUT_EPOCH.load(Ordering::Acquire) != epoch
 }
@@ -444,7 +441,6 @@ fn push_known() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn scratch(tag: &str) -> PathBuf {
         let dir =
@@ -473,11 +469,8 @@ mod tests {
         assert_eq!(read[0].0, "roblox.com");
         assert_eq!(read[0].1.expose(), ".ROBLOSECURITY=xxx; path=/");
         assert_eq!(read[1].1.expose(), "GuestData=UserID=-1");
-        let mode = std::fs::metadata(dir.join(FILE))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o177, 0);
+        assert!(!dir.join(FILE).exists());
+        session_store::erase(&dir, FILE).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

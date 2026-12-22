@@ -40,28 +40,66 @@ only by case. The Linux build preserves both versions.
 Use a trusted Docker daemon. No home directory or Docker socket is mounted.
 The script does not forward shell credentials or collect account data.
 
+## Single-place check
+
+Only use this with a trusted local Docker daemon, in a private terminal, for a
+test you are authorized to perform. This is an unofficial runtime. Roblox may
+block it or take account action. Review [Roblox's guidance](https://en.help.roblox.com/hc/en-us/articles/24275616578708-Anti-cheat-Messages).
+Use the official client if you need Roblox's standard sign-in flow.
+
+Run setup above once. On Apple Silicon use native Linux ARM64 with 4 KiB
+pages. First verify the isolated runtime without credentials.
+
+```sh
+./scripts/check-place --check
+```
+
+For a live check replace 123456789 with the numeric place ID from the
+experience URL. Do not use the universe ID.
+
+```sh
+./scripts/check-place 123456789
+```
+
+This **enables networking**. The launcher fetches the Android package through
+the existing mirror provider and checks its signature before prompting.
+The prompt accepts only an already-issued test-account session value
+(.ROBLOSECURITY). It is a reusable bearer credential. Never enter a password,
+2FA code or developer account credential. Cancel with Ctrl-C if uncertain.
+Do not send a session to anyone or put it in arguments, environment files,
+issue reports, chat or CI. If Roblox refuses the connection, stop.
+
+The test runs one headless process for about 90 seconds after startup.
+Look for the exact place ID in the join confirmation and independently
+verify the test player on the game server. An unconfirmed result or a clean
+exit alone cannot establish a join. After testing use [Roblox session
+management](https://en.help.roblox.com/hc/en-us/articles/14482664311060-See-and-Log-Out-of-Devices-Where-You-re-Logged-In)
+from a trusted device to revoke the test session. Container exit does not
+revoke a server-side credential.
+
 ## Privacy boundaries
 
-The offline checks do not sign in. Live use is a separate trust decision.
-The runtime can persist a reusable Roblox session in an **unencrypted** file
-named `cookies`, alongside `identity`. Treat both as sensitive. Owner-only
-permissions do not protect you from software running as the same user.
-
-- Standalone Linux profiles normally live in
-  `~/.local/share/tonic/profiles/default/`. XDG_DATA_HOME changes the data
-  directory. TONIC_PROFILE_ROOT overrides the profiles root directly.
-- Supervised profiles live under the configured root and instance name.
-  The directory also contains engine data, flags, logs and supervisor state.
-  Keep profiles outside the checkout and cloud-synced directories.
-- Signing in and joining a game communicate with Roblox. The APK downloader
-  can contact APKPure and its CDNs. Engine traffic is not fully characterized.
-  Local storage does not imply local-only processing.
-
-This fork parks the inherited live-account workflow with a disabled extension.
-Keep real cookies out of Git, issues, CI, chat, screenshots and logs. Never
-use a primary or developer account to evaluate untrusted software.
-See [Roblox's guidance](https://en.help.roblox.com/hc/en-us/articles/24275616578708-Anti-cheat-Messages)
-before considering live use.
+- The check uses a hidden local prompt and a pipe. It does not place the
+  session in Docker arguments, environment settings or the Git checkout.
+  The Linux container runs as a non-root user with dropped capabilities,
+  a read-only root and temporary memory-backed storage for logs and game
+  data. The launcher disables Docker logging and core dumps. It mounts only
+  a temporary read-only runtime volume during the check. The engine still
+  receives the session, and host administrators, swap, clipboard managers
+  and other software may expose it. No guarantee of secrecy is possible.
+- Tonic's own cookie and identity stores now use process memory. Old files
+  named `cookies` and `identity` are ignored and left intact. Revoke any
+  old sessions. Standalone profiles default to
+  `~/.local/share/tonic/profiles/default/` on Linux. Supervised profiles
+  use the configured root and instance name. Outside this wrapper, the
+  engine may write other state, and the supervisor writes logs and flags.
+- Supervised workers start with a clean environment plus explicitly
+  configured cookie variables, proxy, profile paths and a fixed PATH.
+  Use trusted manifests only. A shared OS user is not an isolation boundary.
+- Live contacts include APKPure, its CDNs and Roblox services. Proprietary
+  engine destinations and telemetry have not been independently verified.
+  No network allowlist is enforced. The offline checks remain network-disabled.
+  The inherited GitHub live-account workflow remains disabled.
 
 [Upstream development notes](PLAN.md) describe earlier experiments.
 See [license](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).

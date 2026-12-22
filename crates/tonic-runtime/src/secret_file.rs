@@ -1,11 +1,4 @@
-//! Small owner-only file store for profile secrets.
-//!
-//! Cordial's `secrets.rs` preferred the desktop Secret Service and fell back to
-//! a `0600` file. Tonic intentionally strips the keyring integration, so this
-//! is the one shared file implementation both `cookies` and `identity` use:
-//! `0600`, atomic write through a sibling temporary, and silent failure-to-read
-//! semantics (a missing or malformed secret reads as "signed out").
-
+//! Local device-profile preferences only. Session data belongs in session_store.
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -24,15 +17,14 @@ pub(crate) fn save(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
         let mut perms = meta.permissions();
         if perms.mode() & 0o077 != 0 {
             perms.set_mode(0o700);
-            let _ = std::fs::set_permissions(dir, perms);
+            std::fs::set_permissions(dir, perms)?;
         }
     }
     let target = path_in(dir, name);
     let tmp = dir.join(format!("{name}.new"));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
     file.write_all(text.as_bytes())?;
@@ -46,17 +38,14 @@ pub(crate) fn save(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
     })
 }
 
-pub(crate) fn erase(dir: &Path, name: &str) -> std::io::Result<()> {
+#[cfg(test)]
+fn erase(dir: &Path, name: &str) -> std::io::Result<()> {
     let target = path_in(dir, name);
     match std::fs::remove_file(&target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
-}
-
-pub(crate) fn where_kept(dir: &Path, name: &str) -> String {
-    path_in(dir, name).display().to_string()
 }
 
 #[cfg(test)]

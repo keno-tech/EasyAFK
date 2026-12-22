@@ -99,6 +99,7 @@ impl SupervisorRun {
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err));
         command.env("ROBLOX_COOKIE", "cookie-super-secret");
+        command.env("TEST_PARENT_SECRET", "sentinel");
         command.env("WG_CONF", "[Interface]\nPrivateKey = wg-private-secret=\n");
         for (key, value) in extra_env {
             command.env(key, value);
@@ -440,6 +441,8 @@ fn concurrent_instances_are_isolated_and_answer_independent_ipc() {
             serde_json::from_str(&std::fs::read_to_string(inst.join("env-report.json")).unwrap())
                 .unwrap();
         assert_eq!(report["profile"], *name);
+        assert_eq!(report["has_cookie"], *name == "alpha");
+        assert_eq!(report["has_unrelated_secret"], false);
         if *name == "alpha" {
             assert_eq!(report["device_profile"], "pixel-7a");
         } else {

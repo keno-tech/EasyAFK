@@ -572,6 +572,8 @@ struct ProxyVarReport {
 
 #[derive(Serialize)]
 struct EnvReport {
+    has_cookie: bool,
+    has_unrelated_secret: bool,
     profile: String,
     device_profile: Option<String>,
     profile_root: Option<String>,
@@ -781,6 +783,9 @@ fn run() -> Result<i32, String> {
             proxy_vars.insert(key.to_string(), entry);
         }
         let report = EnvReport {
+            has_cookie: std::env::var_os("ROBLOX_COOKIE").is_some(),
+            has_unrelated_secret: std::env::var_os("WG_CONF").is_some()
+                || std::env::var_os("TEST_PARENT_SECRET").is_some(),
             profile: args.profile.clone(),
             device_profile: args.device_profile.clone(),
             profile_root: std::env::var("TONIC_PROFILE_ROOT").ok(),

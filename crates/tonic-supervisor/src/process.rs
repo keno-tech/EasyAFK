@@ -837,20 +837,7 @@ impl Supervisor {
             .netns_override
             .clone()
             .or_else(|| config.netns.clone());
-        let instances: Vec<InstanceConfig> = self
-            .instances
-            .iter()
-            .map(|inst| inst.config.clone())
-            .collect();
-        let cookie_vars = manifest_cookie_env_vars(&worker, &instances);
-        let mut command = build_worker_command(
-            &worker,
-            &config,
-            &paths,
-            &root,
-            netns.as_deref(),
-            &cookie_vars,
-        );
+        let mut command = build_worker_command(&worker, &config, &paths, &root, netns.as_deref());
         match command.spawn() {
             Ok(mut child) => {
                 let pid = child.id();
@@ -1335,8 +1322,23 @@ fn spawn_log_reader<R: Read + Send + 'static>(
             let mut buf = Vec::new();
             loop {
                 buf.clear();
-                match reader.read_until(b'\n', &mut buf) {
+                // Drain an oversized record without ever logging partial secrets.
+                const LIMIT: u64 = 64 * 1024;
+                match reader.by_ref().take(LIMIT + 1).read_until(b'\n', &mut buf) {
                     Ok(0) => break,
+                    Ok(n) if n as u64 > LIMIT => {
+                        if !buf.ends_with(b"\n") {
+                            loop {
+                                buf.clear();
+                                match reader.by_ref().take(LIMIT).read_until(b'\n', &mut buf) {
+                                    Err(_) | Ok(0) => return,
+                                    Ok(_) if buf.ends_with(b"\n") => break,
+                                    _ => {}
+                                }
+                            }
+                        }
+                        write_log_line(&log, "[oversized worker record omitted]");
+                    }
                     Ok(_) => {
                         while buf.last().is_some_and(|b| *b == b'\r' || *b == b'\n') {
                             buf.pop();
@@ -1378,26 +1380,12 @@ fn instance_cookie_env_vars(worker: &WorkerSpec, instance: &InstanceConfig) -> B
     vars
 }
 
-fn manifest_cookie_env_vars(worker: &WorkerSpec, instances: &[InstanceConfig]) -> Vec<String> {
-    let mut vars = BTreeSet::new();
-    collect_cookie_env_from_args(&worker.args, &mut vars);
-    for instance in instances {
-        collect_cookie_env_from_args(&instance.args, &mut vars);
-        if let Some(var) = instance.cookie_env.as_deref().filter(|var| !var.is_empty()) {
-            vars.insert(var.to_string());
-        }
-    }
-    vars.insert("ROBLOX_COOKIE".into());
-    vars.into_iter().collect()
-}
-
 fn build_worker_command(
     worker: &WorkerSpec,
     instance: &InstanceConfig,
     paths: &InstancePaths,
     root: &Path,
     netns: Option<&str>,
-    manifest_cookie_vars: &[String],
 ) -> Command {
     // **INFERRED:** offline tests verify the argv prefix shape
     // (`ip netns exec <name> <program> ...`); creating/using a real network
@@ -1422,21 +1410,20 @@ fn build_worker_command(
     if let Some(id) = &instance.device_profile {
         command.arg("--device-profile").arg(id);
     }
-    for key in PROXY_ENV_VARS {
-        command.env_remove(key);
+    // Never copy the supervisor's ambient credentials or dynamic loader settings.
+    command.env_clear();
+    for var in instance_cookie_env_vars(worker, instance) {
+        if let Some(value) = std::env::var_os(&var) {
+            command.env(var, value);
+        }
     }
+    command.env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    command.env("HOME", &paths.dir);
     if let Some(proxy) = &instance.proxy {
         for key in PROXY_ENV_VARS {
             command.env(key, proxy);
         }
     }
-    let allowed_cookie_vars = instance_cookie_env_vars(worker, instance);
-    for var in manifest_cookie_vars {
-        if !allowed_cookie_vars.contains(var) {
-            command.env_remove(var);
-        }
-    }
-    command.env_remove("TONIC_PROFILE_LOCK_FD");
     command.env("TONIC_PROFILE_ROOT", root);
     command.env("TONIC_FILES_DIR", &paths.data_dir);
     command.env("TONIC_FLAGS", &paths.flags_path);
@@ -1558,7 +1545,6 @@ mod tests {
             &paths,
             &root,
             None,
-            &[],
         );
         assert_eq!(command.get_program(), "tonic-runtime");
         let args: Vec<String> = command
@@ -1595,14 +1581,8 @@ mod tests {
         let root = PathBuf::from("/tmp/tonic-root");
         let paths = InstancePaths::resolve(&root, "beta").unwrap();
         let cfg = instance("beta", None);
-        let command = build_worker_command(
-            &WorkerSpec::default(),
-            &cfg,
-            &paths,
-            &root,
-            Some("tonic-b"),
-            &[],
-        );
+        let command =
+            build_worker_command(&WorkerSpec::default(), &cfg, &paths, &root, Some("tonic-b"));
         assert_eq!(command.get_program(), "ip");
         let args: Vec<String> = command
             .get_args()
@@ -1610,11 +1590,7 @@ mod tests {
             .collect();
         assert_eq!(&args[..4], ["netns", "exec", "tonic-b", "tonic-runtime"]);
         for key in PROXY_ENV_VARS {
-            assert_eq!(
-                command_view(&command, key),
-                Some(None),
-                "{key} must be explicitly removed"
-            );
+            assert_eq!(command_view(&command, key), None, "{key} must be absent");
         }
     }
 
@@ -1624,15 +1600,8 @@ mod tests {
         let paths = InstancePaths::resolve(&root, "alpha").unwrap();
         let mut cfg = instance("alpha", None);
         cfg.cookie_env = Some("ROBLOX_COOKIE".into());
-        let cookie_vars = vec!["ROBLOX_COOKIE".to_string(), "ACCT_COOKIE".to_string()];
-        let command = build_worker_command(
-            &WorkerSpec::default(),
-            &cfg,
-            &paths,
-            &root,
-            None,
-            &cookie_vars,
-        );
+
+        let command = build_worker_command(&WorkerSpec::default(), &cfg, &paths, &root, None);
         let args: Vec<String> = command
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1642,24 +1611,17 @@ mod tests {
             .any(|w| w[0] == "--cookie-env" && w[1] == "ROBLOX_COOKIE"));
         assert_eq!(
             command_view(&command, "ROBLOX_COOKIE"),
-            None,
+            std::env::var_os("ROBLOX_COOKIE").map(Some),
             "configured cookie env must remain inherited"
         );
         assert_eq!(
             command_view(&command, "ACCT_COOKIE"),
-            Some(None),
+            None,
             "sibling cookie env must be removed"
         );
 
         let plain = instance("alpha", None);
-        let command = build_worker_command(
-            &WorkerSpec::default(),
-            &plain,
-            &paths,
-            &root,
-            None,
-            &cookie_vars,
-        );
+        let command = build_worker_command(&WorkerSpec::default(), &plain, &paths, &root, None);
         let args: Vec<String> = command
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1668,7 +1630,7 @@ mod tests {
         for var in ["ROBLOX_COOKIE", "ACCT_COOKIE"] {
             assert_eq!(
                 command_view(&command, var),
-                Some(None),
+                None,
                 "{var} must be removed from unauthenticated instances"
             );
         }
@@ -1690,26 +1652,22 @@ mod tests {
             .args
             .extend(["--cookie-env".to_string(), "ALPHA_COOKIE".to_string()]);
         let beta = instance("beta", None);
-        let vars = manifest_cookie_env_vars(&worker, &[alpha.clone(), beta.clone()]);
+        let vars: Vec<_> = instance_cookie_env_vars(&worker, &alpha)
+            .into_iter()
+            .collect();
         assert_eq!(vars, vec!["ALPHA_COOKIE", "COMMON_COOKIE", "ROBLOX_COOKIE"]);
 
         // A worker-level --cookie-env is shared intentionally by every child.
         let paths = InstancePaths::resolve(Path::new("/tmp/tonic-root"), "beta").unwrap();
-        let command = build_worker_command(
-            &worker,
-            &beta,
-            &paths,
-            Path::new("/tmp/tonic-root"),
-            None,
-            &vars,
-        );
+        let command =
+            build_worker_command(&worker, &beta, &paths, Path::new("/tmp/tonic-root"), None);
         assert_eq!(
             command_view(&command, "COMMON_COOKIE"),
-            None,
+            std::env::var_os("COMMON_COOKIE").map(Some),
             "worker.args cookie env stays inherited"
         );
-        assert_eq!(command_view(&command, "ROBLOX_COOKIE"), Some(None));
-        assert_eq!(command_view(&command, "ALPHA_COOKIE"), Some(None));
+        assert_eq!(command_view(&command, "ROBLOX_COOKIE"), None);
+        assert_eq!(command_view(&command, "ALPHA_COOKIE"), None);
 
         let alpha_paths = InstancePaths::resolve(Path::new("/tmp/tonic-root"), "alpha").unwrap();
         let command = build_worker_command(
@@ -1718,19 +1676,21 @@ mod tests {
             &alpha_paths,
             Path::new("/tmp/tonic-root"),
             None,
-            &vars,
         );
         assert_eq!(
             command_view(&command, "ROBLOX_COOKIE"),
-            None,
+            std::env::var_os("ROBLOX_COOKIE").map(Some),
             "alpha keeps its cookie_env"
         );
         assert_eq!(
             command_view(&command, "ALPHA_COOKIE"),
-            None,
+            std::env::var_os("ALPHA_COOKIE").map(Some),
             "alpha args --cookie-env stays inherited"
         );
-        assert_eq!(command_view(&command, "COMMON_COOKIE"), None);
+        assert_eq!(
+            command_view(&command, "COMMON_COOKIE"),
+            std::env::var_os("COMMON_COOKIE").map(Some)
+        );
     }
 
     #[test]
@@ -1739,7 +1699,7 @@ mod tests {
         let paths = InstancePaths::resolve(&root, "alpha").unwrap();
         let mut cfg = instance("alpha", None);
         cfg.device_profile = Some("galaxy-tab-s9".into());
-        let command = build_worker_command(&WorkerSpec::default(), &cfg, &paths, &root, None, &[]);
+        let command = build_worker_command(&WorkerSpec::default(), &cfg, &paths, &root, None);
         let args: Vec<String> = command
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1751,8 +1711,7 @@ mod tests {
 
         let plain = instance("alpha", None);
         assert_eq!(effective_device_profile(&plain, &paths.dir), "pixel-8");
-        let command =
-            build_worker_command(&WorkerSpec::default(), &plain, &paths, &root, None, &[]);
+        let command = build_worker_command(&WorkerSpec::default(), &plain, &paths, &root, None);
         let args: Vec<String> = command
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1808,11 +1767,16 @@ mod tests {
         let redactor = Redactor::from_lookup(&m, |name| {
             (name == "ROBLOX_COOKIE").then(|| "cookie-secret".to_string())
         });
-        let bytes = b"before \xff\xfe invalid\nsecret=cookie-secret after\n".to_vec();
+        let mut bytes = vec![b'x'; 150_000];
+        bytes.extend_from_slice(b"oversize-suffix\n");
+        bytes.extend_from_slice(b"before \xff\xfe invalid\nsecret=cookie-secret after\n");
         let handle =
             spawn_log_reader("stdout", "alpha".into(), Cursor::new(bytes), log, redactor).unwrap();
         handle.join().unwrap();
         let text = std::fs::read_to_string(&log_path).unwrap();
+        assert!(text.contains("oversized worker record omitted"));
+        assert!(!text.contains("oversize-suffix"));
+        assert!(text.len() < 256);
         assert!(text.contains("[alpha:stdout] before "), "{text}");
         assert!(text.contains("invalid"), "{text}");
         assert!(text.contains("secret=[REDACTED] after"), "{text}");

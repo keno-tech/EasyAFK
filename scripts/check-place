@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# One foreground local check. Never accept credentials as arguments.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 1 || ! $1 =~ ^[1-9][0-9]{0,18}$ && $1 != --check ]]; then
+    echo 'Usage: scripts/check-place <numeric-place-id> | --check' >&2
+    exit 2
+fi
+if [[ $1 != --check && ( ! -t 0 || ! -t 1 ) ]]; then
+    echo 'An interactive local terminal is required.' >&2
+    exit 2
+fi
+endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+[[ "$endpoint" == unix://* && -z ${DOCKER_HOST:-} ]] || {
+    echo 'Use a trusted local Docker context with DOCKER_HOST unset.' >&2
+    exit 1
+}
+./scripts/offline smoke
+image=$(docker image inspect tonic-local:dev --format '{{.Id}}')
+volume=$(docker volume create)
+trap 'docker volume rm "$volume" >/dev/null' EXIT
+docker run --rm --network none -v tonic-dev-cache:/cache:ro -v "$volume:/bin-check" "$image" \
+    install -m 0555 /cache/target/debug/tonic-runtime /bin-check/runtime
+opts=(--rm --init --user 1000:1000 --read-only --cap-drop ALL
+    --security-opt=no-new-privileges --ulimit core=0 --log-driver none
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=4g,mode=1777 -w /tmp -e HOME=/tmp
+    -v "$volume:/bin-check:ro")
+if [[ $1 == --check ]]; then
+    docker run "${opts[@]}" --network none "$image" /bin-check/runtime --smoke
+    echo 'Offline checks passed. No account used.'
+    exit
+fi
+docker run "${opts[@]}" -it "$image" bash -euo pipefail -c '
+    umask 077
+    echo "One headless test of place $1. This contacts APKPure and Roblox."
+    echo "Fetching a fresh APK and checking its signer before sign-in..."
+    timeout 300 /bin-check/runtime fetch-apk --dest /tmp/install >fetch.log 2>&1 ||
+        { echo "Verified download failed. No session requested."; exit 1; }
+    apk=$(sed -n "s/^\\[fetch-apk\\] apk=//p" fetch.log)
+    lib=$(sed -n "s/^\\[fetch-apk\\] lib_dir=//p" fetch.log)
+    [[ -f "$apk" && -f "$lib/libroblox.so" ]] || { echo "Incomplete install."; exit 1; }
+    printf "Test account session value only (hidden, Ctrl-C cancels): "
+    IFS= read -rs session
+    echo
+    [[ -n "$session" ]] || exit 2
+    run_once() {
+        printf "%s\\n" "$session" | timeout -k 5 150 /bin-check/runtime \
+            --apk "$apk" --lib-dir "$lib" --profile test --cookie-stdin \
+            --join-url "roblox://experiences/start?placeId=$1" --run 90
+    }
+    echo "Checking for a join event. No game window will open."
+    status=0
+    run_once "$1" >run.log 2>&1 || status=$?
+    unset session
+    if grep -Fq "[game] joined place $1 (" run.log; then
+        echo "Client reported joining place $1. Runtime exit status $status."
+        exit "$status"
+    fi
+    echo "Join unconfirmed. Runtime exit status $status. Check the server before retrying."
+    exit 1
+' check-place "$1"

@@ -301,6 +301,24 @@ fn run_inner(
     let (asset_folder, asset_root) = resolve_asset_folder(opt.apk.as_deref())?;
 
     let mut cookie_value = match opt.cookie_env.as_deref() {
+        None if opt.cookie_stdin => {
+            use std::io::{IsTerminal, Read};
+            let stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                return Err("use a private pipe for session input".into());
+            }
+            let mut input = String::new();
+            stdin
+                .lock()
+                .take(8194)
+                .read_to_string(&mut input)
+                .map_err(|_| "session input unavailable")?;
+            if input.ends_with('\n') {
+                input.pop();
+            }
+            crate::cookies::validate_cookie_value(&input)?;
+            Some(input)
+        }
         Some(var) => {
             let raw = std::env::var(var)
                 .map_err(|_| format!("--cookie-env {var}: environment variable is not set"))?;
@@ -322,8 +340,8 @@ fn run_inner(
         }
     }
     if let Some(cookie) = cookie_value.as_deref() {
-        crate::cookies::set_injected_cookie(cookie).map_err(|e| format!("--cookie-env: {e}"))?;
-        println!("[cookies] injected .ROBLOSECURITY from environment (value not logged)");
+        crate::cookies::set_injected_cookie(cookie).map_err(|e| format!("session: {e}"))?;
+        println!("[cookies] session supplied (value not logged)");
     }
 
     {
