@@ -16,6 +16,18 @@ single-file installer. It creates a dedicated WSL 2 distribution, builds
 the pinned EasyAFK version and adds a desktop shortcut. Windows installation
 and game compatibility still require testing on a Windows PC.
 
+## Mac app
+
+Run `./mac/build.sh` once to put **EasyAFK** in Applications. Opening it starts
+the Colima `rattle` VM if it is stopped, starts the dashboard if it is not
+already running, and opens it in your browser. No Terminal window is needed.
+The app runs this checkout, so rebuild it only if you move the folder or change
+`mac/`. Complete the first-time setup below first.
+
+Quitting the browser leaves the dashboard and VM running. Logs are in
+`~/Library/Logs/EasyAFK.log` and `EasyAFK-dashboard.log`. Run
+`python3 -B scripts/test-mac-app.py` for the startup tests.
+
 ## Try it without an account
 
 Use Git, Bash and Docker running Linux containers on x86-64 or ARM64 with
