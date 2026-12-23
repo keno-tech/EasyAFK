@@ -321,7 +321,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('place', nargs='?')
     parser.add_argument('--dialog', action='store_true')
-    parser.add_argument('--account', help='ID of an account saved by the Mac app')
+    parser.add_argument('--account', help='ID of an account saved by the desktop app')
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--refresh', action='store_true')
     args = parser.parse_args()

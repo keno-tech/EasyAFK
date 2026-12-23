@@ -13,12 +13,11 @@ Plan for several gigabytes of downloads and a first-time Linux build.
    at http://127.0.0.1:8765/. Keep the launcher open.
 4. Choose **Add account** and sign in on the Roblox page that opens. This is
    needed once per account. To skip the browser, choose **Paste session** and
-   paste the account's .ROBLOSECURITY value instead.
-5. For authorized testing, select one or more accounts, enter a numeric place
-   ID and choose **Start client**. Each account gets its own Linux terminal.
-   Leave those terminals open. With no account selected, the terminal asks for
-   a session and does not save it. Never type a password, session value or
-   authentication code in the place ID field.
+   paste the account's .ROBLOSECURITY value instead. You can also add accounts
+   from the dashboard, which opens the same sign-in window.
+5. For authorized testing, pick a game for each account in the dashboard and
+   choose **Start**. Clients run in the background, without terminals. Keep the
+   launcher open or minimized while they run.
 
 EasyAFK is unofficial. Roblox can block a session or take action against
 an account. Successful installation does not establish game compatibility.
@@ -35,8 +34,11 @@ Stop if Roblox declines the session. See the main README for account risks.
   again. The saved entry is updated, not duplicated.
 - **Remove** deletes the saved session from this PC. It does not sign the
   account out. Do that in Roblox settings.
-- The session goes to the client through a pipe in Linux memory. It is not put
-  in a command line, an environment variable, a Linux file or the setup log.
+- The dashboard sees usernames and user IDs, never a session. The session goes
+  from the launcher to the client through pipes. It is not put in a command
+  line, an environment variable, a Linux file or the setup log.
+- If Roblox rejects a session, the list says **Sign in again** and **Start** in
+  the dashboard opens the sign-in window.
 - Sign-in uses Microsoft Edge WebView2 in private mode, which current Windows
   includes. The window title shows the page address.
 
@@ -54,11 +56,13 @@ Stop if Roblox declines the session. See the main README for account risks.
   The first live launch downloads and verifies the game package separately.
 - The launcher uses a fixed version. Reopening the shortcut starts the
   existing installation. It does not pull arbitrary changes from main.
-- A newer launcher keeps the Linux version you already have. To update that too,
-  stop your clients, close EasyAFK, delete `%LOCALAPPDATA%\Tonic\ready-v1` and
-  open EasyAFK again. Setup then rebuilds. Saved accounts are kept.
-- Idle clients are parked once in the game. WSL's own swap is not encrypted, so
-  by default this limits only CPU, not memory. See [Park idle clients](../README.md#park-idle-clients).
+- To update, close EasyAFK and run the newer installer. It updates the Linux side
+  too, which can take several minutes. Saved accounts are kept.
+- Idle clients are parked once in the game. On every start the launcher creates
+  encrypted swap in its own distribution, up to 24 GiB, and leaves at least 15 GiB
+  of the drive free. It also turns off WSL's own unencrypted swap, for all your WSL
+  distributions, until WSL restarts. With less than 19 GiB free, clients still run
+  but parking limits only CPU. See [Park idle clients](../README.md#park-idle-clients).
 
 ## Troubleshooting and removal
 
@@ -70,11 +74,10 @@ Manager, then Performance and CPU. Virtualization should say Enabled.
 
 **View setup log** opens the local log. Check available disk space,
 WSL updates, CPU virtualization and port 8765 before retrying. The log
-covers setup only. Client sessions use their own terminal. If Windows
-cannot run WSL, see https://learn.microsoft.com/windows/wsl/install.
+covers setup and dashboard errors. If Windows cannot run WSL, see https://learn.microsoft.com/windows/wsl/install.
 
-Closing the launcher stops the dashboard. Stop clients separately with
-Ctrl-C in their terminals. To remove EasyAFK, close those windows and read
+Closing the launcher also stops the dashboard and every running client. It asks
+first if any are running. To remove EasyAFK, close it and read
 the exact distribution name from `%LOCALAPPDATA%\Tonic\distro.txt`.
 Check it against `wsl --list --verbose` in PowerShell. Only if you intend
 to delete that distribution and all of its data, run
@@ -87,5 +90,6 @@ This leaves WSL and other distributions installed.
 
 From the repository root, with the .NET SDK and NuGet access, run
 `dotnet build windows/EasyAFKSetup.csproj -c Release`. The standalone
-executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts
-and the WebView2 libraries are embedded. The executable uses the Windows .NET Framework runtime.
+executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts,
+the dashboard and the WebView2 libraries are embedded. The executable uses the Windows .NET Framework runtime.
+On Linux, `python3 -B scripts/test-windows.py` tests the Linux side with a fake launcher.

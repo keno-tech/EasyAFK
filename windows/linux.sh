@@ -4,16 +4,16 @@ set -euo pipefail
 main() {
     [[ $(getconf PAGESIZE) == 4096 ]] || { echo "EasyAFK needs 4 KiB Linux pages."; exit 1; }
     [[ $(uname -r) == *WSL2* || $(uname -r) == *wsl2* ]] || { echo "WSL 2 is required."; exit 1; }
-    if [[ ! -e /var/lib/tonic-prereqs-v1 ]]; then
+    if [[ ! -e /var/lib/tonic-prereqs-v2 ]]; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get -o Acquire::Retries=3 update
         apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            ca-certificates git python3 docker.io iptables procps
+            ca-certificates git python3 docker.io iptables procps cryptsetup-bin kmod
         if ! command -v docker >/dev/null; then apt-get install -y docker-cli; fi
         if apt-cache show docker-buildx >/dev/null 2>&1; then apt-get install -y docker-buildx; fi
         if ! id tonic >/dev/null 2>&1; then useradd --create-home --shell /bin/bash tonic; fi
         usermod -aG docker tonic
-        touch /var/lib/tonic-prereqs-v1
+        touch /var/lib/tonic-prereqs-v2
     fi
     if ! docker info >/dev/null 2>&1; then
         if [[ -d /run/systemd/system ]]; then

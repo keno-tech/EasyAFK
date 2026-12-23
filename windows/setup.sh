@@ -5,9 +5,9 @@ main() {
     [[ $(id -un) == tonic ]]
     cd "$HOME"
     export GIT_TERMINAL_PROMPT=0
-    local revision=a445481d6170feeb05ae4753ec36725cb11c8f9c
-    # Installed by the first launcher. Upgrade it if setup has to run again.
-    local previous=91018691402dd5082743e7935b5c266187fe4371
+    local revision=05e8df1bc63bccd7e45e842d81b3d2795a1824a7
+    # Installed by earlier launchers.
+    local previous=" 91018691402dd5082743e7935b5c266187fe4371 a445481d6170feeb05ae4753ec36725cb11c8f9c "
     if [[ ! -d Tonic/.git ]]; then
         mkdir -p Tonic
         git -C Tonic init -q
@@ -16,7 +16,9 @@ main() {
     cd Tonic
     local current
     current=$(git rev-parse -q --verify HEAD || true)
-    if [[ -z "$current" || "$current" == "$previous" ]]; then
+    # The launcher writes its own copy of the dashboard over this one on every start.
+    if [[ -n "$current" ]]; then git checkout -q HEAD -- dashboard; fi
+    if [[ -z "$current" || "$previous" == *" $current "* ]]; then
         git fetch --depth=1 origin "$revision"
         git checkout --detach "$revision"
     fi

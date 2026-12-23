@@ -396,7 +396,7 @@ class Fleet:
         return self.supervisor.request(worker, worker.recent(supervisor.EVERY))
 
     def handle(self, body):
-        can_launch = sys.platform == "darwin" and not self.demos
+        can_launch = not self.demos and bool(sys.platform == "darwin" or saved_accounts.helper())
         if body.get("op") == "launch" and can_launch:
             return self.launches.start(body)
         if body == {"op": "signin"} and can_launch:

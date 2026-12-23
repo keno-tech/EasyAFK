@@ -44,7 +44,7 @@ const state = {
   canLaunch: false,
   nativePrompt: false,
   launch: null,
-  canSignIn: false, // The Mac app can save Roblox accounts.
+  canSignIn: false, // The Mac and Windows apps can save Roblox accounts.
   accountsProblem: null,
   accounts: [],     // saved Roblox accounts: { id, name, expired }, never sessions
   view: 'overview',
@@ -1024,7 +1024,7 @@ function renderAccounts(profiles) {
 async function launchProfile(name, { quiet = false } = {}) {
   let profile = state.profiles.find((item) => item.name === name);
   if (!profile || launchRequest || state.launch?.state === 'pending') return;
-  if (!state.nativePrompt) return toast('Restart the dashboard server to enable macOS sign-in.', 'bad');
+  if (!state.nativePrompt) return toast('Restart the dashboard to enable sign-in.', 'bad');
   const saved = state.canSignIn;
   launchRequest = { name, state: saved && !hasLogin(profile) ? 'signin' : 'pending' };
   render();
@@ -2063,7 +2063,7 @@ async function removeProfile() {
   if (user) {
     const confirmed = await confirmAction({
       title: `Remove ${name}?`,
-      text: 'This deletes its saved sign-in from this Mac. It does not sign the account out of Roblox. Do that in Roblox settings.',
+      text: 'This deletes its saved sign-in from this computer. It does not sign the account out of Roblox. Do that in Roblox settings.',
       accept: 'Remove', cancel: 'Keep', danger: true,
     });
     if (!confirmed) return;

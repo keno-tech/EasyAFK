@@ -70,7 +70,11 @@ internal sealed class SignInForm : Form
         ClientSize = new Size(880, 740);
         ShowInTaskbar = MinimizeBox = false;
         Controls.Add(view);
-        Shown += async (s, e) => await Open();
+        Shown += async (s, e) => {
+            // The browser is in front when the dashboard asks for this window.
+            TopMost = true; Activate(); TopMost = false;
+            await Open();
+        };
         timer.Tick += async (s, e) => await Check();
         FormClosed += (s, e) => { timer.Dispose(); view.Dispose(); };
     }

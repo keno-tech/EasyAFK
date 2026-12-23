@@ -1,4 +1,4 @@
-"""Saved Roblox accounts on macOS. EasyAFK.app's helper owns the encrypted store and the sign-in window.
+"""Saved Roblox accounts. The Mac or Windows app's helper owns the encrypted store and the sign-in window.
 
 The dashboard only sees usernames and IDs. launch.py reads a session straight from the helper.
 """
@@ -16,14 +16,15 @@ USER = "[1-9][0-9]{0,18}"
 REJECTED = 3
 CANCELLED = 130
 DEFAULT = "/Applications/EasyAFK.app/Contents/Resources/EasyAFK Sign-in.app/Contents/MacOS/EasyAFK Sign-in"
-STORE = Path.home() / "Library/Application Support/EasyAFK/accounts.dat"
+# Changes whenever the saved accounts do.
+STORE = Path(os.getenv("EASYAFK_ACCOUNTS") or Path.home() / "Library/Application Support/EasyAFK/accounts.dat")
 RETRY_AFTER = 30
 
 
 def helper():
     """Path of the helper, or None where saved accounts are unavailable."""
-    path = os.getenv("EASYAFK_SIGNIN") or DEFAULT
-    return path if sys.platform == "darwin" and os.access(path, os.X_OK) else None
+    path = os.getenv("EASYAFK_SIGNIN") or (DEFAULT if sys.platform == "darwin" else "")
+    return path if os.access(path, os.X_OK) else None
 
 
 def last_line(text, fallback):
@@ -36,7 +37,7 @@ def session(user):
     """The current session of a saved account, checked with Roblox. For launch.py only."""
     path = helper()
     if not path or not re.fullmatch(USER, user):
-        raise SystemExit("Saved accounts are unavailable. Rebuild the Mac app.")
+        raise SystemExit("Saved accounts are unavailable. Open the EasyAFK app again.")
     result = subprocess.run([path, "session", user], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=60)
     if result.returncode == REJECTED:
@@ -69,7 +70,7 @@ class SavedAccounts:
             if not path or stamp is None:
                 self.items, self.seen = [], None
             elif stamp != self.seen and time.monotonic() >= self.checked:
-                fallback = "Could not read the saved sign-ins. Unlock your login keychain."
+                fallback = "Could not read the saved sign-ins." + (" Unlock your login keychain." if sys.platform == "darwin" else "")
                 try:
                     result = subprocess.run([path, "list"], stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
                     if result.returncode:
@@ -84,7 +85,7 @@ class SavedAccounts:
     def sign_in(self):
         path = helper()
         if not path:
-            return {"error": "Saved accounts need the EasyAFK app. Run mac/build.sh once."}
+            return {"error": "Saved accounts need the EasyAFK app. See the README to install it."}
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return {"error": "Finish or close the open Roblox sign-in window first."}
@@ -123,7 +124,7 @@ class SavedAccounts:
         if set(body) != {"op", "user"} or not isinstance(user, str) or not re.fullmatch(USER, user):
             raise ValueError
         if not path:
-            return {"error": "Saved accounts need the EasyAFK app. Run mac/build.sh once."}
+            return {"error": "Saved accounts need the EasyAFK app. See the README to install it."}
         result = subprocess.run([path, "remove", user], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
         return {"ok": True} if result.returncode == 0 else {"error": "Could not remove the saved sign-in."}

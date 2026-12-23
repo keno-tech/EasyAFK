@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -12,12 +13,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal sealed class Launcher : Form
 {
     const string Url = "http://127.0.0.1:8765/";
+    const string RequestPrefix = "request ";
     const string ImageBase = "https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/";
     // Folder, distribution and Linux user keep the original name so existing installs still open.
     static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tonic");
@@ -30,10 +33,11 @@ internal sealed class Launcher : Form
     readonly Button action = new Button(), log = new Button();
     readonly ProgressBar progress = new ProgressBar();
     readonly AccountsPanel accounts;
+    readonly AccountRequests requests;
     int accountsHeight, infoHeight;
     Process server;
     string distro;
-    bool busy, ready, closing;
+    bool busy, ready, closing, swap;
 
     [STAThread]
     static void Main()
@@ -43,7 +47,7 @@ internal sealed class Launcher : Form
         Application.SetCompatibleTextRenderingDefault(false);
         using (var mutex = new Mutex(true, @"Local\TonicDashboardSetup", out bool first))
         {
-            if (!first) { MessageBox.Show("EasyAFK is already open. Switch to its window to start a client.", "EasyAFK"); return; }
+            if (!first) { MessageBox.Show("EasyAFK is already open. Switch to its window, or open " + Url + " in your browser.", "EasyAFK"); return; }
             try { Directory.CreateDirectory(Root); Application.Run(new Launcher()); }
             catch (Exception e) { MessageBox.Show(e.Message, "EasyAFK setup"); }
         }
@@ -70,10 +74,12 @@ internal sealed class Launcher : Form
         Add(action, 28, 254, 168, 43, "Install");
         Add(log, 340, 254, 162, 43, "View setup log");
         var store = new AccountStore(Path.Combine(Root, "accounts.dat"));
-        accounts = new AccountsPanel(store, Path.Combine(Root, "browser"), text => Report(text, 100), StartClient) {
+        accounts = new AccountsPanel(store, Path.Combine(Root, "browser"), text => Report(text, 100)) {
             Location = new Point(28, 100), Visible = false
         };
         Controls.Add(accounts);
+        requests = new AccountRequests(this, store, Path.Combine(Root, "browser"));
+        store.Changed += () => Send("{\"changed\":true}");
         action.BackColor = Color.FromArgb(81, 224, 194);
         action.ForeColor = BackColor;
         action.Click += async (s, e) => { if (ready) Open(Url); else await Install(); };
@@ -90,6 +96,12 @@ internal sealed class Launcher : Form
             if (busy && e.CloseReason == CloseReason.UserClosing) {
                 e.Cancel = true;
                 MessageBox.Show("Please let the current installation step finish.", Text);
+                return;
+            }
+            if (ready && e.CloseReason == CloseReason.UserClosing && ClientsRunning() &&
+                MessageBox.Show(this, "Closing EasyAFK also shuts down your running clients. Minimize it to keep them running.\n\nClose anyway?", Text,
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) {
+                e.Cancel = true;
                 return;
             }
             closing = true;
@@ -254,6 +266,8 @@ internal sealed class Launcher : Form
         server = new Process { StartInfo = start, EnableRaisingEvents = true };
         server.OutputDataReceived += (s, e) => {
             if (e.Data != null && e.Data.StartsWith("Dashboard ready at " + Url.TrimEnd('/'))) started.TrySetResult(true);
+            else if (e.Data != null && e.Data.StartsWith(RequestPrefix) && !closing && IsHandleCreated)
+                BeginInvoke(new Action(async () => Send(await requests.Answer(e.Data.Substring(RequestPrefix.Length)))));
         };
         server.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) Record(e.Data); };
         server.Exited += (s, e) => {
@@ -282,8 +296,42 @@ internal sealed class Launcher : Form
         throw new Exception("Windows could not reach the dashboard. Check WSL localhost forwarding.");
     }
 
-    static string Helper(string target, string resource) =>
-        "cat > /home/tonic/" + target + " <<'END_HELPER'\n" + Resource(resource) + "\nEND_HELPER\n";
+    /// <summary>Send one line to the Linux side. It carries sessions, so it is never logged.</summary>
+    void Send(string line)
+    {
+        if (server == null || server.HasExited) return;
+        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        try {
+            server.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+            server.StandardInput.BaseStream.Flush();
+        }
+        catch (Exception e) when (e is IOException || e is InvalidOperationException) { } // The dashboard just stopped.
+    }
+
+    bool ClientsRunning() =>
+        Run(Linux("tonic", "/bin/bash -s"), "[ -n \"$(docker ps -q --filter label=tonic.dashboard=local)\" ]\n", false) == 0;
+
+    /// <summary>Let Saver move idle clients out of memory. Clients still run without it.</summary>
+    bool StartSwap()
+    {
+        long free = (new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace >> 30) - 15;
+        if (free < 4) { Record("Encrypted swap is off. It needs at least 19 GiB of free disk space."); return false; }
+        return Run(Linux("root", "/bin/bash -s on " + Math.Min(free, 24)), Resource("host-swap")) == 0 &&
+            Run(Linux("root", "/bin/bash -s"), Resource("swap.sh")) == 0;
+    }
+
+    /// <summary>
+    /// A script that writes the embedded files into the tonic user's home folder. Python reads them from
+    /// the rest of the input, because bash reads a piped script one byte at a time.
+    /// </summary>
+    static string WriteFiles(IDictionary<string, string> files) => @"set -e
+cd
+rm -f client.sh session.py
+python3 -c 'import json, sys
+for name, text in json.load(sys.stdin.buffer).items():
+    open(name, ""w"", encoding=""utf-8"", newline=""\n"").write(text)
+import os; os.chmod(""easyafk-accounts"", 0o755)'
+".Replace("\r\n", "\n") + new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(files);
 
     bool Setup()
     {
@@ -298,16 +346,23 @@ internal sealed class Launcher : Form
         Report("Starting Docker Engine. First setup installs Ubuntu packages.", 48);
         if (Run(Linux("root", "/bin/bash -s"), Resource("linux.sh")) != 0)
             throw new Exception("Linux prerequisites failed. See the setup log for details.");
-        if (!File.Exists(Ready) || Run(Linux("tonic", "/usr/bin/test -x /home/tonic/Tonic/scripts/dashboard"), null, false) != 0 ||
+        string revision = Regex.Match(Resource("setup.sh"), "revision=([0-9a-f]{40})").Groups[1].Value;
+        if (!File.Exists(Ready) || Run(Linux("tonic", "/bin/bash -s"), "[ \"$(git -C ~/Tonic rev-parse HEAD)\" = " + revision + " ]\n", false) != 0 ||
             Run(Linux("tonic", "/usr/bin/docker image inspect tonic-local:dev"), null, false) != 0) {
             Report("Building EasyAFK and testing offline. This can take several minutes.", 68);
+            File.Delete(Ready); // An interrupted update has to run again.
             if (Run(Linux("tonic", "/bin/bash -s"), Resource("setup.sh")) != 0)
                 throw new Exception("EasyAFK build or offline test failed. Check the log and retry.");
         }
-        // Written on every start, so installs from an older launcher get the current helpers.
-        string helpers = "set -e\n" + Helper("client.sh", "client.sh") + Helper("dashboard-host.py", "host.py") + Helper("session.py", "session.py");
-        if (Run(Linux("tonic", "/bin/bash -s"), helpers) != 0)
+        // Written on every start, so the dashboard always matches this launcher.
+        var files = Assembly.GetExecutingAssembly().GetManifestResourceNames()
+            .Where(name => name.StartsWith("dashboard/")).ToDictionary(name => "Tonic/" + name, Resource);
+        files["dashboard-host.py"] = Resource("host.py");
+        files["easyafk-accounts"] = Resource("accounts.py");
+        if (Run(Linux("tonic", "/bin/bash -s"), WriteFiles(files)) != 0)
             throw new Exception("Could not update the EasyAFK helper scripts. Check the log and retry.");
+        Report("Turning on encrypted swap for idle clients…", 92);
+        swap = StartSwap();
         StartDashboard();
         File.WriteAllText(Ready, distro);
         return true;
@@ -328,9 +383,10 @@ internal sealed class Launcher : Form
             }
             ready = true;
             title.Text = "EasyAFK is running";
-            info.Text = "Select accounts, then enter a place ID below the list.";
+            info.Text = "Keep this window open or minimized while your accounts run.";
             ShowAccounts(true);
-            Report("Saved accounts are encrypted for your Windows user. With none selected, the client asks for a session instead.", 100);
+            Report(swap ? "Saved accounts are encrypted for your Windows user."
+                : "Encrypted swap is off, so each account uses more memory. See the setup log.", 100);
             action.Text = "Open dashboard";
             try { Open(Url); } catch { Report("Open " + Url + " in your browser.", 100); }
         }
@@ -362,49 +418,5 @@ internal sealed class Launcher : Form
         foreach (Control c in new Control[] { status, progress, action, log }) c.Top += shift;
         info.Height = show ? accounts.Top - info.Top : infoHeight;
         accounts.Visible = show;
-    }
-
-    async Task StartClient(string place, Account account)
-    {
-        string command = "-d " + distro + " -u tonic --cd /home/tonic/Tonic --exec /bin/bash /home/tonic/client.sh " + place;
-        Process offer = null;
-        if (account != null) {
-            string handoff = Guid.NewGuid().ToString("N");
-            offer = await Offer(handoff, account.Session);
-            command += " " + handoff;
-        }
-        try {
-            var terminal = Process.Start(new ProcessStartInfo(Wsl, command) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal });
-            if (offer == null || terminal == null) return;
-            terminal.EnableRaisingEvents = true;
-            terminal.Exited += (s, e) => Withdraw(offer);
-        }
-        catch { Withdraw(offer); throw; }
-    }
-
-    /// <summary>Queue a session inside Linux for one terminal to collect. It waits until its input closes.</summary>
-    async Task<Process> Offer(string handoff, string session)
-    {
-        var offer = new Process { StartInfo = Quiet("-d " + distro +
-            " -u tonic --cd / --exec python3 -u /home/tonic/session.py offer " + handoff) };
-        offer.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) Record(e.Data.Replace("\0", "")); };
-        offer.Start();
-        try {
-            offer.BeginErrorReadLine();
-            var bytes = Encoding.ASCII.GetBytes(session + "\n");
-            await offer.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
-            await offer.StandardInput.BaseStream.FlushAsync();
-            var reply = offer.StandardOutput.ReadLineAsync();
-            if (await Task.WhenAny(reply, Task.Delay(20000)) == reply && await reply == "ready") return offer;
-            throw new Exception("Could not pass the saved session to Linux. See the setup log.");
-        }
-        catch { Withdraw(offer); throw; }
-    }
-
-    static void Withdraw(Process offer)
-    {
-        if (offer == null) return;
-        try { offer.StandardInput.Close(); }
-        catch (Exception e) when (e is IOException || e is InvalidOperationException) { } // Already gone.
     }
 }

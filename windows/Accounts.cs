@@ -16,6 +16,8 @@ internal sealed class Account
     public string Username { get; set; }
     public string Session { get; set; }
     public DateTime LastUsed { get; set; }
+    /// <summary>Roblox rejected the session, so the account needs a new sign-in.</summary>
+    public bool Expired { get; set; }
 }
 
 /// <summary>Saved accounts, encrypted by Windows so only this Windows user can read them.</summary>
@@ -25,6 +27,9 @@ internal sealed class AccountStore
     readonly string path;
 
     public IReadOnlyList<Account> Items { get; private set; } = new List<Account>();
+
+    /// <summary>Raised after every saved change.</summary>
+    public event Action Changed;
 
     /// <summary>Where an unreadable file was moved, or null if loading went well.</summary>
     public string SetAside { get; private set; }
@@ -56,6 +61,12 @@ internal sealed class AccountStore
         Save(next);
     }
 
+    /// <summary>Update an entry after a check, unless it was removed or signed in again meanwhile.</summary>
+    public void Refresh(Account before, Account after)
+    {
+        if (Items.Contains(before)) Save(Items.Select(a => a == before ? after : a).ToList());
+    }
+
     public void Remove(IEnumerable<long> userIds)
     {
         var gone = new HashSet<long>(userIds);
@@ -76,6 +87,7 @@ internal sealed class AccountStore
         }
         if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
         Items = next;
+        Changed?.Invoke();
     }
 }
 

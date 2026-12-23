@@ -125,8 +125,8 @@ Each person runs a separate local dashboard. Keep using the same browser profile
 and port to see your shortcuts. A list of 50 shortcuts uses no game clients
 until you start one. Each game session still needs its own account and resources.
 
-With the [Mac app](#mac-app) installed, **Start** uses the saved sign-in. Without
-it, **Start** on macOS prepares the runtime and opens a private system dialog
+With the [Mac app](#mac-app) or [Windows app](windows/README.md), **Start** uses the saved sign-in. Without
+the Mac app, **Start** on macOS prepares the runtime and opens a private system dialog
 for this launch only. Check the label and Place ID. Cancel if you did not
 request it. The hidden prompt times out after three minutes. One launch at
 a time can be pending. The dashboard receives only the launch status.
@@ -240,7 +240,8 @@ swap file and restores the previous kernel settings, and `status` shows usage.
 
 Without it, or if the machine has any other swap on disk, parking only limits CPU.
 Client memory includes the session, so it must never reach an unencrypted disk.
-WSL has its own unencrypted swap. Set `swap=0` in `.wslconfig` before using this there.
+WSL has its own unencrypted swap. The Windows app sets both up on every start. In other
+WSL distributions, set `swap=0` in `.wslconfig` first.
 
 Starting a client still needs 3 GiB free, because loading peaks well above 1 GiB.
 Clients start one at a time, so that headroom is needed once, not per client.
@@ -265,7 +266,7 @@ capacity, cache integrity, join and hidden input tests, and
 `python3 -B scripts/test-budget.py` for parking and lost connections, and
 `python3 -B scripts/test-sync.py` for synced controls, and
 `python3 -B scripts/test-rejoin.py` for rejoining. On Linux,
-`python3 -B scripts/test-session.py` covers the Windows saved-account handoff.
+`python3 -B scripts/test-windows.py` covers the Windows app's saved accounts and shutdown.
 
 ## Single-place check
 

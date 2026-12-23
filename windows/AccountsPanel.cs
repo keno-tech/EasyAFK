@@ -7,25 +7,21 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-/// <summary>The saved account list, with controls to add, remove and start accounts.</summary>
+/// <summary>The saved account list, with controls to add and remove accounts. The dashboard starts them.</summary>
 internal sealed class AccountsPanel : Panel
 {
     readonly AccountStore store;
     readonly string browserFolder;
     readonly Action<string> report;
-    readonly Func<string, Account, Task> start;
     readonly ListView list = new ListView();
-    readonly TextBox place = new TextBox();
     readonly Button[] buttons;
 
-    /// <param name="start">Starts a client in a place ID. The account is null when none is selected.</param>
-    public AccountsPanel(AccountStore store, string browserFolder, Action<string> report, Func<string, Account, Task> start)
+    public AccountsPanel(AccountStore store, string browserFolder, Action<string> report)
     {
         this.store = store;
         this.browserFolder = browserFolder;
         this.report = report;
-        this.start = start;
-        Size = new Size(474, 256);
+        Size = new Size(474, 205);
         list.SetBounds(0, 0, 474, 160);
         list.View = View.Details;
         list.FullRowSelect = true;
@@ -38,24 +34,21 @@ internal sealed class AccountsPanel : Panel
         list.Columns.Add("Account", 230);
         list.Columns.Add("Last used", 200);
         Controls.Add(list);
-        place.SetBounds(0, 217, 266, 32);
-        place.AccessibleName = "Place ID";
-        Controls.Add(place);
         buttons = new[] {
             Command("Add account", 0, 170, SignIn),
             Command("Paste session", 162, 170, Paste),
-            Command("Remove", 324, 170, Remove),
-            Command("Start client", 280, 213, Start, 194)
+            Command("Remove", 324, 170, Remove)
         };
         Fill(new long[0]);
+        store.Changed += () => Fill(Selected.Select(a => a.UserId).ToList());
     }
 
-    Button Command(string text, int x, int y, Func<Task> run, int width = 150)
+    Button Command(string text, int x, int y, Func<Task> run)
     {
         var button = new Button {
             Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(42, 57, 78), Cursor = Cursors.Hand
         };
-        button.SetBounds(x, y, width, 35);
+        button.SetBounds(x, y, 150, 35);
         button.FlatAppearance.BorderSize = 0;
         button.Click += async (s, e) => {
             SetEnabled(false);
@@ -72,7 +65,7 @@ internal sealed class AccountsPanel : Panel
         foreach (var button in buttons) button.Enabled = enabled;
     }
 
-    static string Explain(Exception e) =>
+    internal static string Explain(Exception e) =>
         e is TaskCanceledException ? "Roblox did not answer in time. Try again."
         : e is HttpRequestException && e.InnerException != null ? "Could not reach Roblox. Check your connection."
         : e.Message;
@@ -82,7 +75,7 @@ internal sealed class AccountsPanel : Panel
         list.BeginUpdate();
         list.Items.Clear();
         foreach (var account in store.Items)
-            list.Items.Add(new ListViewItem(new[] { account.Username, account.LastUsed.ToLocalTime().ToString("g") }) {
+            list.Items.Add(new ListViewItem(new[] { account.Username, account.Expired ? "Sign in again" : account.LastUsed.ToLocalTime().ToString("g") }) {
                 Tag = account, Selected = selected.Contains(account.UserId)
             });
         list.EndUpdate();
@@ -129,32 +122,6 @@ internal sealed class AccountsPanel : Panel
             report("Removed " + names + ".");
         }
         return Task.CompletedTask;
-    }
-
-    async Task Start()
-    {
-        string id = place.Text.Trim();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[1-9][0-9]{0,18}\z")) { report("Enter a numeric place ID."); return; }
-        var accounts = Selected;
-        if (accounts.Count == 0) {
-            await start(id, null);
-            report("Enter a session in the new terminal. It will not be saved.");
-            return;
-        }
-        var problems = new List<string>();
-        foreach (var account in accounts) {
-            report("Starting " + account.Username + "…");
-            try {
-                // Checks the session first and keeps it current if Roblox replaced it.
-                var current = await RobloxSession.Identify(account.Session);
-                store.Put(current);
-                await start(id, current);
-            }
-            catch (Exception e) { problems.Add(account.Username + ": " + Explain(e)); }
-        }
-        Fill(accounts.Select(a => a.UserId).ToList());
-        report(problems.Count > 0 ? string.Join("\n", problems)
-            : "Opened a terminal for each account. Keep them open. Closing this window stops the dashboard only.");
     }
 
     string AskSession()

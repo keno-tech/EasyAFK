@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EasyAFKSetup</AssemblyName>
     <Product>EasyAFK for Windows</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
@@ -21,7 +21,8 @@
     <Reference Include="System.Security" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="Microsoft.CSharp" />
-    <EmbeddedResource Include="*.sh;host.py;session.py" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="*.sh;*.py;..\scripts\host-swap" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\dashboard\*.*" LogicalName="dashboard/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll;$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.WinForms.dll" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="WebView2Loader.x64.dll" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-arm64\native\WebView2Loader.dll" LogicalName="WebView2Loader.arm64.dll" />
