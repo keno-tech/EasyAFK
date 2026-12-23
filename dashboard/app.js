@@ -126,7 +126,7 @@ function formatState(value) {
 
 function stateTone(value) {
   const text = String(value || '');
-  if (/error|crash|fail|exit|stop|dead|shutting|disconnect|unreach/i.test(text)) return 'bad';
+  if (/error|crash|fail|exit|stop|dead|shutting|disconnect|unreach|lost/i.test(text)) return 'bad';
   if (/start|join|boot|load|connecting/i.test(text)) return 'wait';
   return /run|game|idle|ready/i.test(text) ? 'good' : '';
 }
@@ -486,7 +486,7 @@ function renderTile(client) {
   view.status.dataset.tone = controlled ? 'wait' : stateTone(client.state);
   const mode = rendering ? 'Render' : 'Minimal';
   const seen = frame && (!rendering || failure) ? `, frame ${formatTime(frame.at)}` : '';
-  setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${seen}` : 'Waiting for status');
+  setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${client.parked ? ', parked' : ''}${seen}` : 'Waiting for status');
   view.meta.title = view.meta.textContent;
   setText(view.usage, formatMemory(client.container_kib ?? client.rss_kib) + ' · CPU ' + formatCpu(client.cpu_pct));
   view.usage.title = 'Container RAM and CPU as a percentage of one core';

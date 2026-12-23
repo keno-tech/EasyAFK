@@ -13,9 +13,16 @@ import threading
 import time
 import sys
 
+import budget
+import watch
+
 HERE = Path(__file__).resolve().parent
 BRIDGE = (HERE / "bridge.py").read_text()
 LABEL = "tonic.dashboard"
+# Seconds without server traffic before giving a parked client its budget back,
+# and before reporting the connection as lost. Roblox tolerates short gaps.
+RESCUE_AFTER = 10
+LOST_AFTER = 30
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript")}
 
@@ -98,12 +105,17 @@ class Bridge:
 
 
 class Worker:
-    def __init__(self, cid, name, demo):
+    def __init__(self, cid, name, demo, endpoint=""):
         self.id, self.name, self.demo = cid, name, demo
+        self.meter = watch.Meter(endpoint, cid)
+        self.budget_lock = threading.Lock()
+        self.cancel = threading.Event()
+        self.parking = None
         self.control, self.frames = Bridge(cid), Bridge(cid)
         self.last = {}
 
     def close(self):
+        self.cancel.set()
         for bridge in (self.control, self.frames):
             with bridge.lock:
                 bridge.close()
@@ -113,8 +125,48 @@ class Worker:
             return self.frames.call(cmd)
         return self.control.call(cmd)
 
+    def restore(self):
+        """Give the client its full budget, stopping any squeeze in progress."""
+        self.cancel.set()
+        with self.budget_lock:
+            budget.restore(self.id)
+
+    def park(self, cancel):
+        with self.budget_lock:
+            if not cancel.is_set():
+                budget.park(self.id, self.last.get("swap_free_kib"), cancel.is_set)
+
+    def tune(self, cmd):
+        if self.demo:
+            return self.call(cmd)
+        self.restore()
+        result = self.call(cmd)
+        if result.get("ok") and self.last:
+            self.last = dict(self.last, mode=cmd["mode"], fps=cmd["fps"])
+        if cmd["mode"] == "minimal" and result.get("ok") and self.last.get("state") == "in_game":
+            self.cancel = threading.Event()
+            self.parking = threading.Thread(target=self.park, args=(self.cancel,), daemon=True)
+            self.parking.start()
+        return result
+
+    def shown(self, data):
+        if data.get("state") == "in_game" and data.get("quiet_s", 0) >= LOST_AFTER:
+            data = dict(data, state="connection_lost")
+        return dict(data, id=self.id, name=self.name, demo=self.demo)
+
     def status(self):
+        outside = {} if self.demo else self.meter.sample()
+        if outside.get("parked"):
+            if outside["quiet_s"] >= RESCUE_AFTER:
+                self.restore()
+            if not self.last:
+                # This dashboard started after the client was parked. Ask it once.
+                with self.budget_lock, budget.full_speed(self.id):
+                    data = self.call({"op": "status"})
+                self.last = {} if "error" in data else data
+            return self.shown(dict({"state": "starting"}, **dict(self.last, **outside)))
         data = self.call({"op": "status"})
+        data.update(outside)
         if "error" in data:
             data = dict(self.last, state="starting")
         else:
@@ -124,12 +176,12 @@ class Worker:
                     self.frames.close()
                 finally:
                     self.frames.lock.release()
-        return dict(data, id=self.id, name=self.name, demo=self.demo)
+        return self.shown(data)
 
 
 class Fleet:
-    def __init__(self, demos):
-        self.demos = demos
+    def __init__(self, demos, endpoint=""):
+        self.demos, self.endpoint = demos, endpoint
         self.workers = {}
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=10)
@@ -171,7 +223,7 @@ class Fleet:
             worker = self.workers.get(cid)
             if worker is None:
                 self.serial += 1
-                worker = Worker(cid, f"Client {self.serial:02}", tag == "demo")
+                worker = Worker(cid, f"Client {self.serial:02}", tag == "demo", self.endpoint)
             active[cid] = worker
         # Input must never wait on Docker discovery or departed workers.
         with self.lock:
@@ -187,6 +239,10 @@ class Fleet:
             worker = self.workers.get(body.get("id"))
         if worker is None:
             return {"error": "Select a connected client."}
+        if cmd["op"] == "set_tuning":
+            return worker.tune(cmd)
+        if cmd["op"] == "shutdown" and not worker.demo:
+            worker.restore()  # A throttled client cannot leave the game in time.
         result = worker.call(cmd)
         if cmd["op"] == "shutdown" and result.get("ok"):
             with self.lock:
@@ -262,14 +318,14 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--demo", type=int, choices=range(11), default=0)
     args = parser.parse_args()
-    if os.getenv("DOCKER_HOST") or not docker("context", "inspect", "--format",
-                                              "{{.Endpoints.docker.Host}}").startswith("unix://"):
+    endpoint = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+    if os.getenv("DOCKER_HOST") or not endpoint.startswith("unix://"):
         raise SystemExit("Use a local Docker context with DOCKER_HOST unset.")
     docker("info", "--format", "{{.Architecture}}")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.host = "127.0.0.1:" + str(server.server_port)
     demos = []
-    server.fleet = Fleet(demos)
+    server.fleet = Fleet(demos, endpoint)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         for index in range(args.demo):

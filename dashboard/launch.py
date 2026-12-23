@@ -14,6 +14,8 @@ import termios
 import time
 import uuid
 
+import budget
+
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".cache" / "tonic-dashboard"
 BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
@@ -198,6 +200,23 @@ def read_session():
         print()
 
 
+def park(name):
+    """Shrink a settled client unless someone is already using it."""
+    try:
+        status = json.loads(docker("exec", name, "python3", "-I", "-c", PROBE, "status"))
+        if status.get("mode") != "minimal" or status.get("state") != "in_game":
+            return
+        swap = status.get("swap_free_kib") or 0
+        if not budget.park(name, swap):
+            print("Could not park this client. It keeps its full budget.", flush=True)
+        elif swap < budget.SWAP_NEEDED_KIB:
+            print("Parked with a CPU limit only. Run scripts/host-swap to save memory too.", flush=True)
+        else:
+            print(f"Parked at {budget.PARK_STEPS[-1]} of RAM. Manual restores it.", flush=True)
+    except (sp.SubprocessError, OSError, ValueError):
+        print("Could not read this client's status. It keeps its full budget.", flush=True)
+
+
 def launch(image, state, place):
     name = 'tonic-live-' + uuid.uuid4().hex
     proc = None
@@ -244,10 +263,12 @@ def launch(image, state, place):
         except sp.TimeoutExpired:
             sp.run(["docker", "exec", name, "python3", "-I", "-c", COLD_ASSETS],
                    stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+            park(name)
         if proc.wait():
             raise SystemExit("Client exited. Check available resources and the session time limit.")
     finally:
         if proc is not None and proc.poll() is None:
+            budget.restore(name)  # A throttled client cannot exit in time.
             sp.run(["docker", "stop", "-t", "3", name], capture_output=True)
             proc.wait(timeout=12)
         if proc is not None and state.exists() and json.loads(state.read_text()).get("volume") != volume:

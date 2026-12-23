@@ -10,6 +10,40 @@ import time
 previous = None
 
 
+def private_swap(swaps, encrypted):
+    """Free KiB of swap, or 0 if any page could reach an unencrypted disk.
+
+    Client memory includes the session. Only dm-crypt devices and zram qualify.
+    """
+    free = 0
+    for row in swaps.splitlines()[1:]:
+        device, _, size, used = row.split()[:4]
+        if not re.fullmatch(r"/dev/zram[0-9]+", device) and not encrypted(device):
+            return 0
+        free += int(size) - int(used)
+    return free
+
+
+def is_encrypted(device, block=Path("/sys/class/block")):
+    """Ask the kernel, not the path. The name is dm-N or a mapper name depending on udev."""
+    wanted = Path(device).name
+    for entry in block.glob("dm-*"):
+        try:
+            names = (entry.name, (entry / "dm/name").read_text().strip())
+            if wanted in names:
+                return (entry / "dm/uuid").read_text().startswith("CRYPT-")
+        except OSError:
+            continue
+    return False
+
+
+def swap_free():
+    try:
+        return private_swap(Path("/proc/swaps").read_text(), is_encrypted)
+    except (OSError, ValueError):
+        return 0
+
+
 def resources():
     global previous
     root = Path('/sys/fs/cgroup')
@@ -58,7 +92,7 @@ def request(command):
         return png
     if reply["status"] == "status":
         result = {key: reply.get(key) for key in ("mode", "fps", "state", "rss_kib", "uptime_ms", "place_id")}
-        result.update(resources())
+        result.update(resources(), swap_free_kib=swap_free())
         return result
     if reply["status"] != "ok":
         return {"error": "Worker declined the request. Frames require CPU rendering."}
@@ -94,7 +128,9 @@ def await_join(place):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2:
+    if sys.argv[1:] == ["status"]:
+        print(json.dumps(request({"op": "status"})))
+    elif len(sys.argv) == 2:
         print(await_join(int(sys.argv[1])))
     else:
         serve()

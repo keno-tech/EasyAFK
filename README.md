@@ -97,6 +97,13 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
 - Manual previews request up to 30 snapshots per second, bounded by the
   target and capture time. Input uses a separate connection. The backing
   surface remains allocated for live switching.
+- Saver also **parks** the client. Its CPU is limited to 2% of one core and,
+  with encrypted swap on, its RAM to 256 MiB. It stays connected but runs far
+  behind real time, so scripts and movement on that client are slow. Manual and
+  the eye button restore the full budget first. See [Park idle clients](#park-idle-clients).
+- **Connection lost** means no steady server traffic for 30 seconds, even if the
+  engine still reports being in a game. A parked client gets its full budget back
+  after 10 quiet seconds.
 - Linux cgroup v2 supplies whole-container RAM, working set (RAM less
   inactive file cache) and CPU use relative to one core. The first CPU
   sample needs two polls. Process RSS can count shared mappings. Do not
@@ -115,6 +122,27 @@ Optionally run `python3 scripts/test-dashboard.py` against this demo before
 interacting with it. The test stops one worker. Ctrl-C in the demo server
 terminal removes the remaining demo workers.
 
+### Park idle clients
+
+An idle client keeps about 800 MiB of private memory and touches a fraction of it.
+Turn on encrypted swap once per boot, as root on the Linux machine running Docker,
+so parking can move the rest out of RAM.
+
+```sh
+sudo ./scripts/host-swap on 8                                      # Linux
+colima ssh -p rattle -- sudo bash -s on 8 < scripts/host-swap      # Colima
+```
+
+Allow about 1 GiB of swap per client. It needs `cryptsetup`. `off` removes the
+swap file and restores the previous kernel settings, and `status` shows usage.
+
+Without it, or if the machine has any other swap on disk, parking only limits CPU.
+Client memory includes the session, so it must never reach an unencrypted disk.
+WSL has its own unencrypted swap. Set `swap=0` in `.wslconfig` before using this there.
+
+Starting a client still needs 3 GiB free, because loading peaks well above 1 GiB.
+Clients start one at a time, so that headroom is needed once, not per client.
+
 ### Measure performance
 
 Run `./scripts/offline bench` to time lossless encoding of two synthetic
@@ -131,7 +159,8 @@ multiple clients are present. The benchmark samples the live dashboard
 46 times, discards interrupted runs and reports the peak since startup.
 For a fair comparison, keep the same scene and wait at least 30 seconds
 after joining. Run `python3 -B scripts/test-launch.py` for the offline
-capacity, cache integrity, join and hidden input tests.
+capacity, cache integrity, join and hidden input tests, and
+`python3 -B scripts/test-budget.py` for parking and lost connections.
 
 ## Single-place check
 
@@ -191,6 +220,9 @@ tell you whether a server connection occurred.
   private game content. Docker normally removes it on container exit. This
   does not guarantee secure erasure. Profile settings, the account database
   and logs use tmpfs. Only the pre-login installation is shared.
+- Parking can move client memory, including the session, to swap. The launcher
+  allows this only for zram or for `scripts/host-swap`, which encrypts with a random
+  key that is never stored. The data is unreadable after a reboot or `off`.
 - The standalone check without `--dashboard` uses a hidden local prompt and a pipe. It does not place the
   session in Docker arguments, environment settings or the Git checkout.
   The Linux container runs as a non-root user with dropped capabilities,

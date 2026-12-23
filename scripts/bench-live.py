@@ -38,12 +38,13 @@ for i in range(args.samples):
     if i:
         time.sleep(1)
     c = sample()
-    if any(c.get(k) != first[k] for k in ('id', 'mode', 'fps')):
+    if any(c.get(k) != first.get(k) for k in ('id', 'mode', 'fps', 'parked')):
         raise SystemExit('Client or mode changed. Discarding samples.')
     if not all(isinstance(c.get(k), int) for k in keys):
         raise SystemExit('Missing cgroup v2 metrics. Check the dashboard version.')
     rows.append(c)
-print(first['mode'], first['fps'], 'FPS target,', len(rows), 'in-game samples')
+print(first['mode'], first['fps'], 'FPS target,', 'parked,' if first.get('parked') else 'full budget,', len(rows), 'in-game samples')
+print('Longest gap in server traffic (s)', max(r.get('quiet_s', 0) for r in rows))
 for key in keys[:3]:
     values = [r[key] / 1024 for r in rows]
     print(key, 'MiB min/median/max', *(round(f(values), 2) for f in (min, statistics.median, max)))

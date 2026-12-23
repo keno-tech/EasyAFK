@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Swap for parked clients. Run as root on the Linux machine that runs Docker.
+# Colima: colima ssh -p PROFILE -- sudo bash -s on < scripts/host-swap
+#
+# Parked clients hold several hundred MiB they rarely touch. This lets Linux
+# compress those pages in RAM (zswap) and move the coldest to disk. The disk copy
+# is encrypted with a random key held only by the kernel, because client memory
+# includes the account session. Nothing persists: run it again after a reboot.
+set -euo pipefail
+file=/var/lib/tonic-swap
+name=tonic-swap
+saved=/run/tonic-swap.saved
+zswap=/sys/module/zswap/parameters
+# Minimal hosts and WSL lack the udev rules that cryptsetup otherwise waits for.
+export DM_DISABLE_UDEV=1
+
+usage() { echo 'Usage: host-swap on [GiB] | off | status' >&2; exit 2; }
+active() { grep -q "^$(readlink -f "/dev/mapper/$name" 2>/dev/null || echo none) " /proc/swaps; }
+
+restore() {
+    [[ -f "$saved" ]] || return 0
+    while read -r path value; do echo "$value" > "$path" || true; done < "$saved"
+    rm -f "$saved"
+}
+
+teardown() {
+    if active; then swapoff "/dev/mapper/$name"; fi
+    if grep -qsx "$name" /sys/block/dm-*/dm/name; then cryptsetup close "$name"; fi
+    losetup -a | grep -F "($file" | cut -d: -f1 | xargs -r -n1 losetup -d || true
+    rm -f "$file"
+    restore
+}
+
+setting() {
+    [[ -w "$1" ]] || return 0
+    local old
+    old=$(sed -E 's/.*\[(.*)\].*/\1/' "$1")
+    if echo "$2" > "$1" 2>/dev/null; then echo "$1 $old" >> "$saved"; fi
+}
+
+on() {
+    local gib=${1:-8} loop free
+    [[ "$gib" =~ ^[1-9][0-9]{0,2}$ ]] || usage
+    if active; then echo 'Already on.'; status; return; fi
+    command -v cryptsetup >/dev/null || { echo 'Install cryptsetup first (apt-get install cryptsetup-bin).' >&2; exit 1; }
+    teardown
+    free=$(df -Pk "$(dirname "$file")" | awk 'END{print int($4/1048576)}')
+    (( free >= gib + 5 )) || { echo "Only $free GiB of disk free. Choose a smaller size." >&2; exit 1; }
+    trap 'teardown' ERR
+    (umask 077; fallocate -l "${gib}G" "$file")
+    loop=$(losetup --find --show "$file")
+    # Plain mode writes no header. The key is never stored.
+    cryptsetup open --batch-mode --type plain --cipher aes-xts-plain64 --key-size 512 \
+        --key-file /dev/urandom --keyfile-size 64 "$loop" "$name" </dev/null
+    mkswap "/dev/mapper/$name" >/dev/null
+    swapon "/dev/mapper/$name"
+    trap - ERR
+    modprobe -a zsmalloc zstd 2>/dev/null || true
+    # A kernel without zswap still works, using disk only.
+    setting "$zswap/zpool" zsmalloc
+    setting "$zswap/compressor" zstd
+    setting "$zswap/shrinker_enabled" Y
+    setting "$zswap/enabled" Y
+    setting /proc/sys/vm/page-cluster 0
+    status
+}
+
+status() {
+    if active; then
+        awk -v d="$(readlink -f "/dev/mapper/$name")" '$1==d{printf "Encrypted swap: %.1f GiB, %.1f GiB used\n",$3/1048576,$4/1048576}' /proc/swaps
+    else
+        echo 'Encrypted swap: off'
+    fi
+    if [[ -r "$zswap/enabled" ]]; then echo "zswap: $(cat "$zswap/enabled") ($(cat "$zswap/compressor"))"; else echo 'zswap: unavailable'; fi
+}
+
+[[ $# -ge 1 ]] || usage
+[[ "$1" == status || $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
+case "$1" in
+    on) on "${2:-8}" ;;
+    off) teardown; status ;;
+    status) status ;;
+    *) usage ;;
+esac
