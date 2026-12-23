@@ -189,6 +189,38 @@ fn custom_tuning_config_downscales_and_overrides_swaps() {
     assert_eq!(after.draws_skipped, 0);
 }
 
+/// Games rebuild their window surface when they rejoin, often after Saver has
+/// started. Manual must still get full-size frames from that surface.
+#[test]
+fn surface_created_in_minimal_renders_full_size_after_switching() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let graphics =
+        HeadlessGraphics::start(GraphicsMode::Minimal).expect("minimal headless EGL must start");
+    assert_eq!(graphics.target_size(), (64, 64));
+
+    for _ in 0..2 {
+        graphics::apply_runtime_config(&GraphicsConfig::for_mode(GraphicsMode::CpuRender))
+            .expect("switch to cpu-render");
+        assert_eq!(graphics::current_target_size(), (1280, 720));
+        const EXPECTED: [u8; 4] = [0x24, 0x68, 0xAC, 0xFF];
+        graphics.clear_rgba(EXPECTED).expect("clear");
+        // The wrapper remembers its starting mode. Screenshots read the live one.
+        let frame = tonic_linker_sys::headless::read_current_frame_rgba().expect("readback");
+        assert_eq!((frame.width, frame.height), (1280, 720));
+        assert!(frame
+            .rgba
+            .chunks_exact(4)
+            .all(|pixel| pixel == EXPECTED.as_slice()));
+
+        graphics::apply_runtime_config(&GraphicsConfig::for_mode(GraphicsMode::Minimal))
+            .expect("switch back to minimal");
+        assert_eq!(graphics::current_target_size(), (64, 64));
+    }
+}
+
 #[test]
 fn null_audio_shim_handles_aaudio_and_opensl() {
     let _guard = SERIAL

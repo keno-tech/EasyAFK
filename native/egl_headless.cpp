@@ -966,9 +966,20 @@ EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config,
     }
 
     if (host_surface == nullptr) {
+        actual_width = target_width;
+        actual_height = target_height;
+        // A surface cannot grow later, and games rebuild theirs when they
+        // rejoin. Leave room for cpu-render, or the switch stays at 64x64.
+        // An explicit target size is kept as requested.
+        if (mode == TONIC_GRAPHICS_MODE_MINIMAL &&
+            target_width == TONIC_HEADLESS_MINIMAL_TARGET_SIZE &&
+            target_height == TONIC_HEADLESS_MINIMAL_TARGET_SIZE) {
+            actual_width = std::max(target_width, virtual_width);
+            actual_height = std::max(target_height, virtual_height);
+        }
         EGLint pbuffer_attribs[] = {
-            kEglWidth, target_width,
-            kEglHeight, target_height,
+            kEglWidth, actual_width,
+            kEglHeight, actual_height,
             kEglNone,
         };
         host_surface =
@@ -983,8 +994,6 @@ EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config,
             std::fflush(stdout);
         }
         os_window = false;
-        actual_width = target_width;
-        actual_height = target_height;
     }
 
     if (os_window) {

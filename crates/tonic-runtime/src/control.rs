@@ -1311,19 +1311,22 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let dir = scratch("clamped-target");
         let config = GraphicsConfig::for_mode(GraphicsMode::Minimal);
-        let graphics = crate::graphics::HeadlessGraphics::start_with_config(&config)
+        // An explicitly small surface cannot grow to the size cpu-render asks for.
+        let mut small = config;
+        (small.target_width, small.target_height) = (48, 48);
+        let graphics = crate::graphics::HeadlessGraphics::start_with_config(&small)
             .expect("minimal offscreen context must start");
-        assert_eq!(crate::graphics::current_target_size(), (64, 64));
+        assert_eq!(crate::graphics::current_target_size(), (48, 48));
         let backend = RuntimeBackend::with_profile_dir(&config, dir.clone());
         backend.set_mode(GraphicsMode::CpuRender).unwrap();
         assert_eq!(backend.mode(), GraphicsMode::CpuRender);
-        assert_eq!(crate::graphics::current_target_size(), (64, 64));
+        assert_eq!(crate::graphics::current_target_size(), (48, 48));
         let stored = backend.current_config();
         assert_eq!(
             (stored.target_width, stored.target_height),
             crate::graphics::current_target_size()
         );
-        assert_eq!((stored.target_width, stored.target_height), (64, 64));
+        assert_eq!((stored.target_width, stored.target_height), (48, 48));
         assert_eq!(stored.draw_skip, crate::graphics::DrawSkip::Off);
         assert!(!stored.draw_skip_explicit);
 
