@@ -10,7 +10,7 @@ const MOVE_INTERVAL_MS = 16;
 const MODE_GRACE_MS = 6000;
 const WHEEL_STEP = 40;
 const VIEWPORT = Object.freeze({ width: 1280, height: 720 });
-const SAVER = Object.freeze({ mode: 'minimal', fps: 2 });
+const SAVER = Object.freeze({ mode: 'minimal', fps: 1 });
 const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 15 });
 const PREVIEW = Object.freeze({ mode: 'cpu-render', fps: 5 });
 const COMMAND = './scripts/check-place --dashboard PLACE_ID';
@@ -100,6 +100,10 @@ function formatMemory(kib) {
   if (!Number.isFinite(kib)) return '–';
   const mib = kib / 1024;
   return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${Math.round(mib)} MiB`;
+}
+
+function formatCpu(pct) {
+  return Number.isFinite(pct) ? `${pct.toFixed(1)}%` : '–';
 }
 
 function formatUptime(ms) {
@@ -217,7 +221,7 @@ async function tune(id, { mode, fps }) {
 }
 
 async function applySettings(id, settings) {
-  if (settings.mode === 'minimal' && state.control && state.control.id === id) stopControl();
+  if (settings.mode === 'minimal' && state.control && state.control.id === id) stopControl({ save: false });
   const ok = await tune(id, settings);
   if (ok && id === state.selectedId) state.draftDirty = false;
   render();
@@ -238,7 +242,8 @@ async function takeControl(settings) {
   render();
 }
 
-function stopControl({ gone = false } = {}) {
+function stopControl({ gone = false, save = true } = {}) {
+  const id = state.control?.id;
   if (!state.control) return;
   if (gone) forgetInputs();
   else releaseInputs();
@@ -246,10 +251,11 @@ function stopControl({ gone = false } = {}) {
   state.lastInput = '';
   $('cursor').hidden = true;
   render();
+  if (save && !gone && findClient(id) && isRendering(findClient(id))) tune(id, SAVER);
 }
 
 async function saverAll() {
-  stopControl();
+  stopControl({ save: false });
   const targets = state.clients.filter((client) => !matches(client, SAVER));
   if (!targets.length) return toast('Every client is already in Saver');
   const results = await Promise.all(targets.map((client) => applySettings(client.id, SAVER)));
@@ -267,7 +273,7 @@ async function shutdownSelected() {
   dialog.showModal();
   await new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
   if (dialog.returnValue !== 'shutdown' || busy.has(client.id)) return;
-  if (state.control && state.control.id === client.id) stopControl();
+  if (state.control && state.control.id === client.id) stopControl({ save: false });
   busy.add(client.id);
   render();
   try {
@@ -379,7 +385,7 @@ function render() {
   setText($('total-clients'), state.loaded ? String(clients.length) : '–');
   setText($('total-rendering'), state.loaded ? String(clients.filter(isRendering).length) : '–');
   setText($('total-memory'), state.loaded
-    ? formatMemory(clients.reduce((sum, client) => sum + (client.rss_kib || 0), 0)) : '–');
+    ? formatMemory(clients.reduce((sum, client) => sum + (client.container_kib ?? client.rss_kib ?? 0), 0)) : '–');
   $('saver-all').disabled = !clients.length || busy.size > 0;
   for (const button of document.querySelectorAll('[data-view-button]')) {
     button.setAttribute('aria-pressed', String(button.dataset.viewButton === state.view));
@@ -411,7 +417,8 @@ function createTile(id) {
   const name = element('span', 'tile-name');
   const status = element('span', 'state');
   const meta = element('span', 'tile-meta');
-  body.append(name, status, meta);
+  const usage = element('span', 'tile-meta');
+  body.append(name, status, meta, usage);
   main.append(shot, body);
   main.addEventListener('click', () => selectClient(id));
   const toggle = element('button', 'tile-toggle');
@@ -424,7 +431,7 @@ function createTile(id) {
   });
   root.append(main, toggle);
   tileObserver.observe(root);
-  return { root, main, image, pattern, note, name, status, meta, toggle, use: icon.firstChild, shownAt: 0 };
+  return { root, main, image, pattern, note, name, status, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
 }
 
 function renderTiles() {
@@ -481,11 +488,13 @@ function renderTile(client) {
   const seen = frame && (!rendering || failure) ? `, frame ${formatTime(frame.at)}` : '';
   setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${seen}` : 'Waiting for status');
   view.meta.title = view.meta.textContent;
+  setText(view.usage, formatMemory(client.container_kib ?? client.rss_kib) + ' · CPU ' + formatCpu(client.cpu_pct));
+  view.usage.title = 'Container RAM and CPU as a percentage of one core';
 
   const action = rendering ? 'Turn preview off' : 'Turn preview on';
   view.toggle.setAttribute('aria-pressed', String(rendering));
   view.toggle.setAttribute('aria-label', `${client.name}: preview`);
-  view.toggle.title = `${action} (${rendering ? 'Saver, 2' : 'CPU render, 5'} FPS)`;
+  view.toggle.title = `${action} (${rendering ? 'Saver, 1' : 'CPU render, 5'} FPS)`;
   view.toggle.disabled = busy.has(client.id);
   view.use.setAttribute('href', rendering ? '#i-eye' : '#i-eye-off');
 }
@@ -557,7 +566,10 @@ function renderPanels(client) {
   $('apply').disabled = working || !state.draftDirty;
   setText($('fact-place'), client.place_id == null ? 'None' : String(client.place_id));
   setText($('fact-uptime'), formatUptime(client.uptime_ms));
-  setText($('fact-memory'), formatMemory(client.rss_kib));
+  setText($('fact-memory'), formatMemory(client.container_kib));
+  setText($('fact-rss'), formatMemory(client.rss_kib));
+  setText($('fact-working'), formatMemory(client.working_kib));
+  setText($('fact-cpu'), formatCpu(client.cpu_pct));
   $('shutdown').disabled = working;
 }
 
@@ -654,6 +666,7 @@ function releaseOnExit() {
   const held = [...heldKeys].map((key) => ({ ...keyBody(key, false), id }));
   const mouse = mouseHeld ? [{ ...mouseBody('button-up', 1), id }] : [];
   forgetInputs();
+  api({ op: 'tune', id, ...SAVER }, { keepalive: true }).catch(() => {});
   for (const body of [...pending, ...held, ...mouse]) api(body, { keepalive: true }).catch(() => {});
   state.control = null;
 }
@@ -767,7 +780,7 @@ for (const button of $('keypad').children) {
 $('control').addEventListener('click', () => {
   const client = selected();
   if (state.control) stopControl();
-  else if (client) takeControl(isRendering(client) ? { mode: client.mode, fps: client.fps } : MANUAL);
+  else if (client) takeControl(isRendering(client) && client.fps >= 15 ? { mode: client.mode, fps: client.fps } : MANUAL);
 });
 $('preset-saver').addEventListener('click', () => applySettings(state.selectedId, SAVER));
 $('preset-manual').addEventListener('click', () => takeControl(MANUAL));
@@ -802,7 +815,7 @@ document.querySelector('[data-copy]').addEventListener('click', async () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    releaseInputs();
+    stopControl();
     renderInput();
     return;
   }

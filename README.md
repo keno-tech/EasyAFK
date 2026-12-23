@@ -59,23 +59,37 @@ desired place ID.
 ./scripts/check-place --dashboard 123456789
 ```
 
-Each command downloads and verifies the package, prompts privately, and starts
-one isolated client at 5 FPS for up to one hour. Leave that terminal open.
-The client may show as starting until the runtime opens its control socket.
-Stop it from its card or with Ctrl-C in its terminal. Closing the page or
-stopping the dashboard leaves live sessions running.
+The first launch builds Tonic and verifies the Roblox APK signer before asking
+for a session. Dashboard clients mount the runtime, package, libraries and
+extracted assets read-only from one local Docker volume. Later launches check
+the file hashes against a manifest pinned in `~/.cache/tonic-dashboard`.
+A changed build, failed integrity check or age of 24 hours triggers a fresh
+install. Use `python3 dashboard/launch.py --prepare` to warm the cache without
+signing in or `--refresh` to replace it. A running client keeps its current build.
 
-- **Saver all** sets minimal graphics and a 2 FPS target. The last preview
-  freezes with its timestamp. Use the eye on individual cards for fresh frames.
-- **Manual** switches the selected client to CPU rendering at 15 FPS. Click
-  the preview to focus, use WASD, Space, left click and wheel, then Esc to
-  release input. Switch back to Saver when finished. Releasing input alone
-  leaves rendering enabled. Custom FPS targets range from 1 to 60.
+Each command starts one isolated client for up to an hour. Keep its terminal
+open. Stop it from the dashboard or with Ctrl-C. Closing the page or stopping
+the dashboard leaves the clients running. The launcher serializes starts on
+this host through entry into the game and an extra ten seconds. It checks for
+3 GiB available in the Docker VM, 1 GiB available on disk, 4 KiB pages and
+a one-minute system load at most 1.5 times the CPU count. These are admission
+checks, not reservations. The 2 GiB container limit includes startup. A large
+game can exceed it and exit. Monitor the VM separately when adding clients.
+
+- Clients start with CPU rendering at 5 FPS. Confirmation of the requested
+  place switches them to **Saver** at 1 FPS unless you changed the settings.
+  The eye button can keep a chosen client rendering for previews.
+- **Manual** requests 15 FPS. Click the preview and use WASD, Space, left
+  click and wheel. Esc, releasing control, changing clients or hiding the
+  tab returns a controlled client to Saver. Custom targets range from 1 to
+  60 FPS. The last preview stays visible with a timestamp in Saver.
 - Manual previews request up to 30 snapshots per second, bounded by the
-  client FPS target and capture time. Input uses a separate connection. Each client retains its full backing surface to allow live
-  switching. Saver reduces rendering work and cannot guarantee RAM savings.
-  RSS measures the worker process only. Watch Docker VM usage as well,
-  especially during simultaneous downloads and starts.
+  target and capture time. Input uses a separate connection. The backing
+  surface remains allocated for live switching.
+- Linux cgroup v2 supplies whole-container RAM, working set (RAM less
+  inactive file cache) and CPU use relative to one core. The first CPU
+  sample needs two polls. Process RSS can count shared mappings. Do not
+  add it to container RAM. Totals exclude host and Docker VM overhead.
 
 The server listens on loopback and rejects cross-origin browser commands.
 Local processes can access it. Use a trusted single-user machine and keep
@@ -99,6 +113,14 @@ Run `python3 scripts/bench-dashboard.py` against a fresh ten-worker demo on
 port 8766 for 100 HTTP round trips per operation. The demo frame is only
 8×6 pixels. Input timing ends at acknowledgement, before in-game motion.
 Neither test measures live game performance.
+
+To measure an attached session, wait for the game to load and run
+`python3 scripts/bench-live.py PLACE_ID`. Add `--client "Client 01"` when
+multiple clients are present. The benchmark samples the live dashboard
+46 times, discards interrupted runs and reports the peak since startup.
+For a fair comparison, keep the same scene and wait at least 30 seconds
+after joining. Run `python3 -B scripts/test-launch.py` for the offline
+capacity, cache integrity, join and hidden input tests.
 
 ## Single-place check
 
@@ -152,7 +174,13 @@ tell you whether a server connection occurred.
 
 ## Privacy boundaries
 
-- The check uses a hidden local prompt and a pipe. It does not place the
+- Dashboard sessions store downloads, decompressed game assets and patch
+  backups in a dedicated anonymous Docker volume per client. After loading,
+  the launcher asks Linux to release cold file pages. The cache can contain
+  private game content. Docker normally removes it on container exit. This
+  does not guarantee secure erasure. Profile settings, the account database
+  and logs use tmpfs. Only the pre-login installation is shared.
+- The standalone check without `--dashboard` uses a hidden local prompt and a pipe. It does not place the
   session in Docker arguments, environment settings or the Git checkout.
   The Linux container runs as a non-root user with dropped capabilities,
   a read-only root and temporary memory-backed storage for logs and game

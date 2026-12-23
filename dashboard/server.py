@@ -254,7 +254,7 @@ def demo_worker(index):
                   "/cache/target/debug/tonic-stub-worker", "--profile", name,
                   "--control-socket", root + "/test/control.sock",
                   "--mode", "cpu-render" if index < 2 else "minimal",
-                  "--fps", "15" if index < 2 else "2")
+                  "--fps", "15" if index < 2 else "1")
 
 
 def main():

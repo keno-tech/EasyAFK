@@ -44,7 +44,7 @@
         <button type="button" data-view-button="focus" aria-pressed="true"><svg class="icon"><use href="#i-focus"/></svg>Focus</button>
         <button type="button" data-view-button="overview" aria-pressed="false"><svg class="icon"><use href="#i-grid"/></svg>Overview</button>
       </div>
-      <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 2 FPS for every client"><svg class="icon"><use href="#i-leaf"/></svg>Saver all</button>
+      <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 1 FPS for every client"><svg class="icon"><use href="#i-leaf"/></svg>Saver all</button>
     </div>
   </header>
 
@@ -87,7 +87,7 @@
         <section class="panel">
           <h3>Mode</h3>
           <div class="presets">
-            <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No rendering, 2 FPS</small></span></button>
+            <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No rendering, 1 FPS</small></span></button>
             <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Rendered, 15 FPS, takes input</small></span></button>
           </div>
         </section>
@@ -122,7 +122,10 @@
           <dl class="facts">
             <div><dt>Place</dt><dd id="fact-place">–</dd></div>
             <div><dt>Uptime</dt><dd id="fact-uptime">–</dd></div>
-            <div><dt>Memory</dt><dd id="fact-memory">–</dd></div>
+            <div><dt>Container RAM</dt><dd id="fact-memory">–</dd></div>
+            <div title="Total less inactive file cache"><dt>Working set</dt><dd id="fact-working">–</dd></div>
+            <div><dt>Process RSS</dt><dd id="fact-rss">–</dd></div>
+            <div><dt>CPU · one core</dt><dd id="fact-cpu">–</dd></div>
           </dl>
           <button type="button" id="shutdown" class="button danger"><svg class="icon"><use href="#i-power"/></svg>Shut down</button>
         </section>

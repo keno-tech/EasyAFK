@@ -1,0 +1,281 @@
+"""Local Docker launcher. Only the foreground terminal handles authentication."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import signal
+import sys
+import termios
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE = Path.home() / ".cache" / "tonic-dashboard"
+BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
+        "--security-opt=no-new-privileges", "--ulimit", "core=0", "--log-driver", "none",
+        "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=4g,mode=1777", "-w", "/tmp", "-e", "HOME=/tmp"]
+INSTALL = """
+umask 077
+export TONIC_PREPARE_ASSETS=/shared/assets
+timeout 300 /shared/runtime fetch-apk --dest /shared/install >fetch.log 2>&1
+test -d /shared/assets/content
+cd /shared
+test -f install/base.apk
+test -f install/lib/*/libroblox.so
+find runtime assets install -type f -print0 | sort -z | xargs -0 sha256sum > manifest
+sha256sum manifest | cut -d' ' -f1
+"""
+
+
+def docker(*args, timeout=30):
+    return sp.check_output(["docker", *args], text=True, timeout=timeout,
+                           stderr=sp.DEVNULL).strip()
+
+
+@contextlib.contextmanager
+def exclusive(path):
+    with path.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def fingerprint(image):
+    digest = hashlib.sha256(image.encode())
+    files = sp.check_output(["git", "ls-files", "-z", "--", "Cargo.toml", "Cargo.lock",
+                             "crates", "native", "patches", "scripts/offline"])
+    for name in files.split(b"\0"):
+        if name:
+            digest.update(name + b"\0")
+            digest.update(hashlib.sha256(Path(os.fsdecode(name)).read_bytes()).digest())
+    digest.update(sp.check_output(["git", "ls-files", "-s", "third_party"]))
+    return digest.hexdigest()
+
+
+def prepare(image, state, refresh=False):
+    key = fingerprint(image)
+    if state.exists() and not refresh:
+        meta = json.loads(state.read_text())
+        if meta['key'] == key and 0 <= time.time() - meta['created'] < 86400:
+            volume = meta['volume']
+            if not re.fullmatch('tonic-install-[a-f0-9]{32}', volume):
+                raise ValueError("invalid volume")
+            verify = 'cd /shared; sha256sum -c --quiet manifest >/dev/null; sha256sum manifest | cut -d" " -f1'
+            try:
+                digest = docker("run", *BASE, "--network", "none", "--mount",
+                                f"type=volume,src={volume},dst=/shared,readonly", image,
+                                "bash", "-euo", "pipefail", "-c", verify)
+                if digest == meta['digest']:
+                    print("Verified cached runtime, APK and assets.", flush=True)
+                    return volume
+            except sp.CalledProcessError:
+                pass
+    print("Preparing shared runtime and signed APK from APKPure…", flush=True)
+    sp.run(["./scripts/offline", "smoke"], check=True, stdout=sp.DEVNULL)
+    volume = 'tonic-install-' + uuid.uuid4().hex
+    docker("volume", "create", "--label", "tonic.install=local", volume)
+    try:
+        docker("run", "--rm", "--network", "none", "-v", "tonic-dev-cache:/cache:ro",
+               "-v", volume + ":/shared", image, "sh", "-ec",
+               "chown 1000:1000 /shared; install -m 0555 /cache/target/debug/tonic-runtime /shared/runtime")
+        digest = docker("run", *BASE, "-v", volume + ":/shared", image,
+                        "bash", "-euo", "pipefail", "-c", INSTALL, timeout=330)
+        if not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError("missing manifest")
+        old = json.loads(state.read_text()) if state.exists() else {}
+        tmp = state.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(volume=volume, digest=digest, created=time.time(), key=key)))
+        tmp.replace(state)
+    except BaseException:
+        sp.run(["docker", "volume", "rm", volume], capture_output=True)
+        raise
+    if re.fullmatch('tonic-install-[a-f0-9]{32}', old.get('volume', '')):
+        sp.run(["docker", "volume", "rm", old['volume']], capture_output=True)
+    return volume
+
+
+def local():
+    os.chdir(ROOT)
+    os.umask(0o077)
+    if os.getenv("DOCKER_HOST") or not docker("context", "inspect", "--format",
+                                              "{{.Endpoints.docker.Host}}").startswith("unix://"):
+        raise SystemExit("Use local Docker with DOCKER_HOST unset.")
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    daemon = hashlib.sha256(docker("info", "--format", "{{.ID}}").encode()).hexdigest()
+    return docker("image", "inspect", "tonic-local:dev", "--format", "{{.Id}}"), STATE / daemon
+
+RUN = """
+umask 077
+profile=/tmp/.local/share/tonic/profiles/test
+mkdir -p /tmp/.cache/tonic "$profile/data" "$profile/run"
+ln -s /shared/assets /tmp/.cache/tonic/assets
+for dir in data run; do
+    mkdir -p "/var/tmp/$dir"
+    ln -s "/var/tmp/$dir" "$profile/$dir/cache"
+done
+files="$profile/data/files"
+mkdir -p "$files/appData" /var/tmp/ota /var/tmp/patches
+ln -s /var/tmp/ota "$files/ota_rbxm_decompressed_cache"
+ln -s /var/tmp/patches "$files/appData/OTAPatchBackups"
+lib=(/shared/install/lib/*/libroblox.so)
+exec timeout -k 5 3645 /shared/runtime --apk /shared/install/base.apk \
+ --lib-dir "${lib[0]%/*}" --profile test --cookie-stdin --graphics-mode cpu-render \
+ --fps 5 --llvmpipe-threads 1 --malloc-arena-max 2 \
+ --join-url "roblox://experiences/start?placeId=$1" --run 3600 >run.log 2>&1
+"""
+
+# Never return engine output or profile contents to the terminal.
+PROBE = (ROOT / "dashboard/bridge.py").read_text()
+
+# Once loading settles, advise Linux that cold private asset pages can be reclaimed.
+# Keep actual cache files intact. Never traverse symlinks or touch shared files.
+COLD_ASSETS = """
+import os, stat
+for root, dirs, files, parent in os.fwalk('/var/tmp', follow_symlinks=False):
+    for name in files:
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                if stat.S_ISREG(info.st_mode) and info.st_size >= 4096:
+                    os.fdatasync(fd)
+                    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+"""
+
+# Leave room for OS, VM and existing clients. Serialize until the previous join settles.
+RESERVE_MIB = 1024
+START_MIB = 2048
+
+
+def capacity(image):
+    data = docker("run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                  image, "sh", "-ec", "awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo; "
+                  "nproc; cut -d' ' -f1 /proc/loadavg; getconf PAGE_SIZE; df -Pm /var/tmp | tail -1 | awk '{print $4}'")
+    free, cpus, load, page, disk = data.split()
+    if int(page) != 4096:
+        raise SystemExit("Use a Linux host with 4 KiB pages.")
+    if int(disk) < 1024:
+        raise SystemExit("Insufficient Docker disk space for a private cache.")
+    if int(free) < START_MIB + RESERVE_MIB:
+        raise SystemExit(f"Only {free} MiB available. Leave 3 GiB free before starting another client.")
+    if float(load) > 1.5 * int(cpus):
+        raise SystemExit("Host load is high. Let existing clients settle before starting another.")
+
+
+def read_session():
+    # macOS canonical input truncates long pasted lines. Disable echo and line buffering.
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    quiet = termios.tcgetattr(fd)
+    quiet[3] &= ~(termios.ECHO | termios.ICANON)
+    quiet[6][termios.VMIN] = 1
+    quiet[6][termios.VTIME] = 0
+    line = bytearray()
+    try:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, quiet)
+        print("Test account session value only (hidden): ", end="", flush=True)
+        while len(line) <= 16384:
+            ch = os.read(fd, 1)
+            if ch in (b"", b"\x04"):
+                raise KeyboardInterrupt
+            if ch in (b"\n", b"\r"):
+                return line.decode("ascii")
+            if ch in (b"\x7f", b"\x08"):
+                del line[-1:]
+            else:
+                line.extend(ch)
+        raise SystemExit("Session too long.")
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, original)
+        print()
+
+
+def launch(image, state, place):
+    name = 'tonic-live-' + uuid.uuid4().hex
+    proc = None
+    try:
+        with exclusive(state.with_suffix(".lock")):
+            capacity(image)
+            volume = prepare(image, state)
+        print("This session contacts Roblox. Private temporary disk cache enabled.", flush=True)
+        session = read_session()
+        if not session or session.startswith(".ROBLOSECURITY=") or re.search(r'[\s;,\x00-\x1f]', session):
+            raise SystemExit("Invalid session format.")
+        with exclusive(state.with_suffix(".lock")):
+            if json.loads(state.read_text()).get("volume") != volume:
+                raise SystemExit("Installation changed while waiting. Relaunch to verify it.")
+            capacity(image)
+            cmd = ["docker", "run", *BASE, "--name", name, "--label", "tonic.dashboard=local",
+                   "--memory=2g", "--memory-swap=2g", "--mount",
+                   f"type=volume,src={volume},dst=/shared,readonly", "-v", "/var/tmp",
+                   "-e", "MALLOC_ARENA_MAX=2", "-e", "MALLOC_TRIM_THRESHOLD_=131072",
+                   "-i", image, "bash", "-euo", "pipefail", "-c", RUN, "tonic", place]
+            proc = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+            proc.stdin.write(session.encode() + b"\n")
+            proc.stdin.close()
+            del session
+            print("Waiting for game entry…", flush=True)
+            for _ in range(50):
+                if proc.poll() is not None:
+                    raise SystemExit("Client failed to start.")
+                if docker("ps", "-q", "--filter", "name=^/" + name + "$"):
+                    break
+                time.sleep(.2)
+            result = docker("exec", name, "python3", "-I", "-c", PROBE, place, timeout=175)
+            if result == 'other':
+                raise SystemExit("Entered a different place. Session stopped.")
+            if result == 'tuning':
+                raise SystemExit("Could not activate Saver. Session stopped.")
+            if result != 'joined':
+                raise SystemExit("Requested place unconfirmed. Session stopped.")
+            print(f"Joined {place}. Keep this terminal open. Ctrl-C stops the client.", flush=True)
+            # Keep peak allocation windows apart, even when the join marker comes early.
+            time.sleep(10)
+        try:
+            proc.wait(timeout=15)
+        except sp.TimeoutExpired:
+            sp.run(["docker", "exec", name, "python3", "-I", "-c", COLD_ASSETS],
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        if proc.wait():
+            raise SystemExit("Client exited. Check available resources and the session time limit.")
+    finally:
+        if proc is not None and proc.poll() is None:
+            sp.run(["docker", "stop", "-t", "3", name], capture_output=True)
+            proc.wait(timeout=12)
+        if proc is not None and state.exists() and json.loads(state.read_text()).get("volume") != volume:
+            # Docker refuses removal while another client still holds this generation.
+            sp.run(["docker", "volume", "rm", volume], capture_output=True)
+
+
+if __name__ == '__main__':
+    def terminate(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGHUP, terminate)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('place', nargs='?')
+    parser.add_argument('--prepare', action='store_true')
+    parser.add_argument('--refresh', action='store_true')
+    args = parser.parse_args()
+    try:
+        image, state = local()
+        if args.prepare or args.refresh:
+            with exclusive(state.with_suffix(".lock")):
+                prepare(image, state, args.refresh)
+        elif args.place and re.fullmatch('[1-9][0-9]{0,18}', args.place) and sys.stdin.isatty() and sys.stdout.isatty():
+            launch(image, state, args.place)
+        else:
+            parser.error("Use a private interactive terminal with a numeric place ID.")
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except (sp.SubprocessError, OSError, ValueError, termios.error):
+        raise SystemExit("Launch failed. Check local Docker, installation integrity and available resources.")

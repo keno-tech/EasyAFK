@@ -23,6 +23,9 @@ endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
     echo 'Use a trusted local Docker context with DOCKER_HOST unset.' >&2
     exit 1
 }
+if [[ "$mode" == dashboard && "$1" != --check ]]; then
+    exec python3 dashboard/launch.py "$1"
+fi
 ./scripts/offline smoke
 image=$(docker image inspect tonic-local:dev --format '{{.Id}}')
 volume=$(docker volume create)
@@ -38,10 +41,7 @@ if [[ $1 == --check ]]; then
     echo 'Offline checks passed. No account used.'
     exit
 fi
-if [[ "$mode" == dashboard ]]; then
-    opts+=(--label tonic.dashboard=local)
-    echo "Attached to the local dashboard. Keep this terminal open for up to one hour."
-elif [[ "$mode" == cpu-render ]]; then
+if [[ "$mode" == cpu-render ]]; then
     opts+=(--label tonic.check-place.preview=1)
     echo "While the join check runs, use ./scripts/view-place in another terminal for a private snapshot."
 fi
@@ -49,11 +49,7 @@ docker run "${opts[@]}" -it "$image" bash -euo pipefail -c '
     umask 077
     graphics=(--graphics-mode "$2")
     seconds=120
-    if [[ "$2" == dashboard ]]; then
-        # Allocate a full-size surface once so Saver can return to manual rendering.
-        graphics=(--graphics-mode cpu-render --fps 5 --llvmpipe-threads 1 --malloc-arena-max 2)
-        seconds=3600
-    elif [[ "$2" == cpu-render ]]; then
+    if [[ "$2" == cpu-render ]]; then
         # Keep the same CPU settings as minimal while enabling full frames.
         graphics+=(--llvmpipe-threads 1 --malloc-arena-max 2 --skip-draws off --no-skip-swaps)
     fi

@@ -216,6 +216,11 @@ pub fn fetch_apk(opt: &FetchApkOptions) -> Result<(), String> {
     let installed =
         crate::update::install::install_obtained(&obtained, &dest).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&staging);
+    // Only the isolated dashboard installer opts into pre-extracting immutable assets.
+    if let Some(dir) = std::env::var_os("TONIC_PREPARE_ASSETS") {
+        crate::android::asset::set_apk(&installed.apk)?;
+        crate::android::asset::extract_to(Path::new(&dir))?;
+    }
     println!("[fetch-apk] version={}", installed.version);
     println!("[fetch-apk] apk={}", installed.apk.display());
     println!("[fetch-apk] lib_dir={}", installed.lib_dir.display());

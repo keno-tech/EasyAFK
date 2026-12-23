@@ -4,6 +4,7 @@
 //! presence/BloxstrapRPC publication. Logs sanitized place/universe/server
 //! markers only; user ids parsed from join lines are never printed.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -113,6 +114,7 @@ const RESCAN: Duration = Duration::from_secs(1);
 pub struct Watcher {
     dir: PathBuf,
     current: Option<(PathBuf, u64)>,
+    previous: HashMap<PathBuf, (u64, String)>,
     last_scan: Option<Instant>,
     partial: String,
 }
@@ -122,6 +124,7 @@ impl Watcher {
         Self {
             dir: dir.into(),
             current: None,
+            previous: HashMap::new(),
             last_scan: None,
             partial: String::new(),
         }
@@ -192,8 +195,19 @@ impl Watcher {
         if self.current.as_ref().is_some_and(|(p, _)| *p == newest) {
             return;
         }
-        self.current = Some((newest, 0));
-        self.partial.clear();
+        self.select_log(newest);
+    }
+
+    fn select_log(&mut self, newest: PathBuf) {
+        // Concurrent engine logs can alternate as the newest file. Never replay
+        // a previous join or leave, or combine partial lines from different logs.
+        if let Some((path, offset)) = self.current.take() {
+            self.previous
+                .insert(path, (offset, std::mem::take(&mut self.partial)));
+        }
+        let (offset, partial) = self.previous.remove(&newest).unwrap_or_default();
+        self.current = Some((newest, offset));
+        self.partial = partial;
     }
 }
 
@@ -475,6 +489,25 @@ mod tests {
             }]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alternating_logs_do_not_replay_joins() {
+        let dir = std::env::temp_dir().join(format!("tonic-alternating-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.log");
+        let b = dir.join("b.log");
+        std::fs::write(&a, format!("{JOIN}\n")).unwrap();
+        std::fs::write(&b, "unrelated\n").unwrap();
+        let mut w = Watcher::new(&dir);
+        w.last_scan = Some(Instant::now());
+        w.select_log(a.clone());
+        assert_eq!(w.poll().len(), 1);
+        w.select_log(b);
+        assert!(w.poll().is_empty());
+        w.select_log(a);
+        assert!(w.poll().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

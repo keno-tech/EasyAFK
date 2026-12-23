@@ -32,16 +32,18 @@ call('list', 403, token='')
 call('list', 403, origin='http://localhost:8765')
 workers = clients()
 assert len(workers) == 10 and all(c['demo'] and c['rss_kib'] > 0 for c in workers)
+assert all(c['container_kib'] >= c['working_kib'] > 0 for c in workers)
+assert all(isinstance(c['cpu_pct'], (float, int)) and c['cpu_pct'] >= 0 for c in clients())
 cid = workers[0]['id']
 call('tune', 400, id=cid, mode='minimal', fps=0)
 call('tune', 400, id=cid, mode='minimal', fps=61)
 for c in workers:
-    assert call('tune', id=c['id'], mode='minimal', fps=2)['ok']
-assert all(c['mode'] == 'minimal' and c['fps'] == 2 for c in clients())
+    assert call('tune', id=c['id'], mode='minimal', fps=1)['ok']
+assert all(c['mode'] == 'minimal' and c['fps'] == 1 for c in clients())
 assert 'error' in call('frame', id=cid)
 assert call('tune', id=cid, mode='cpu-render', fps=17)['ok']
 for c in clients():
-    assert (c['mode'], c['fps']) == (('cpu-render', 17) if c['id'] == cid else ('minimal', 2))
+    assert (c['mode'], c['fps']) == (('cpu-render', 17) if c['id'] == cid else ('minimal', 1))
 for _ in range(3):
     assert call('frame', id=cid).startswith(b'\x89PNG')
 subprocess.run(['docker', 'exec', cid, 'sh', '-c',
