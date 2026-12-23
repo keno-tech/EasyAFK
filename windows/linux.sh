@@ -2,7 +2,7 @@
 # Runs as root in the private imported distro only.
 set -euo pipefail
 main() {
-    [[ $(getconf PAGESIZE) == 4096 ]] || { echo "Tonic needs 4 KiB Linux pages."; exit 1; }
+    [[ $(getconf PAGESIZE) == 4096 ]] || { echo "EasyAFK needs 4 KiB Linux pages."; exit 1; }
     [[ $(uname -r) == *WSL2* || $(uname -r) == *wsl2* ]] || { echo "WSL 2 is required."; exit 1; }
     if [[ ! -e /var/lib/tonic-prereqs-v1 ]]; then
         export DEBIAN_FRONTEND=noninteractive

@@ -4,8 +4,8 @@
     <OutputType>WinExe</OutputType>
     <Prefer32Bit>false</Prefer32Bit>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>TonicSetup</AssemblyName>
-    <Product>Tonic for Windows</Product>
+    <AssemblyName>EasyAFKSetup</AssemblyName>
+    <Product>EasyAFK for Windows</Product>
     <Version>1.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

@@ -50,6 +50,14 @@ class LaunchTests(unittest.TestCase):
                 else:
                     self.assertEqual(call.call_count, 1)
 
+    def test_windows_launcher_recognizes_the_dashboard(self):
+        root = Path(__file__).resolve().parents[1]
+        title = (root / 'dashboard/index.html').read_text().split('<title>')[1].split('</title>')[0]
+        launcher = (root / 'windows/Program.cs').read_text()
+        # The launcher waits for this title. It can also open the older pinned build.
+        for name in (title, 'Tonic clients'):
+            self.assertIn(f'"<title>{name}</title>"', launcher)
+
     def test_long_hidden_paste(self):
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)

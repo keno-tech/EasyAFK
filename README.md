@@ -1,18 +1,19 @@
-# Tonic
+# EasyAFK
 
-This fork of [bananamort/Tonic](https://github.com/bananamort/Tonic) starts at
+EasyAFK is a fork of [bananamort/Tonic](https://github.com/bananamort/Tonic). Folders,
+commands and packages still use the name tonic. This fork starts at
 `4bc730e5`. The first milestone is a repeatable Linux build and a local
 multi-process test. The Android game engine is proprietary and is not bundled.
 
 ## Windows launcher
 
-[Download TonicSetup.exe](https://github.com/keno-tech/Tonic/releases/download/v1.0.0-windows.1/TonicSetup.exe)
-or [get the ZIP, checksums and release notes](https://github.com/keno-tech/Tonic/releases/tag/v1.0.0-windows.1).
+[Download TonicSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.0.0-windows.1/TonicSetup.exe)
+or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.0.0-windows.1).
 This preview is unsigned.
 
 [Windows setup and build instructions](windows/README.md) cover the
 single-file installer. It creates a dedicated WSL 2 distribution, builds
-the pinned Tonic version and adds a desktop shortcut. Windows installation
+the pinned EasyAFK version and adds a desktop shortcut. Windows installation
 and game compatibility still require testing on a Windows PC.
 
 ## Try it without an account
@@ -22,8 +23,8 @@ Use Git, Bash and Docker running Linux containers on x86-64 or ARM64 with
 name of your running Linux Docker context if it is not the default.
 
 ```sh
-git clone --recurse-submodules https://github.com/keno-tech/Tonic.git
-cd Tonic
+git clone --recurse-submodules https://github.com/keno-tech/EasyAFK.git
+cd EasyAFK
 ./scripts/offline setup
 ./scripts/offline demo
 ./scripts/offline smoke
@@ -55,7 +56,7 @@ The script does not forward shell credentials or collect account data.
 
 After setup and the workspace test, use Python 3.9+ and the same local Docker
 context in each terminal. For example, run `export DOCKER_CONTEXT=colima-rattle`
-in each one. Start the live dashboard from the Tonic directory.
+in each one. Start the live dashboard from the project directory.
 
 ```sh
 ./scripts/dashboard
@@ -70,7 +71,7 @@ desired place ID.
 ./scripts/check-place --dashboard 123456789
 ```
 
-The first launch builds Tonic and verifies the Roblox APK signer before asking
+The first launch builds EasyAFK and verifies the Roblox APK signer before asking
 for a session. Dashboard clients mount the runtime, package, libraries and
 extracted assets read-only from one local Docker volume. Later launches check
 the file hashes against a manifest pinned in `~/.cache/tonic-dashboard`.
@@ -231,7 +232,7 @@ tell you whether a server connection occurred.
   a temporary read-only runtime volume during the check. The engine still
   receives the session, and host administrators, swap, clipboard managers
   and other software may expose it. No guarantee of secrecy is possible.
-- Tonic's own cookie and identity stores now use process memory. Old files
+- EasyAFK's own cookie and identity stores now use process memory. Old files
   named `cookies` and `identity` are ignored and left intact. Revoke any
   old sessions. Standalone profiles default to
   `~/.local/share/tonic/profiles/default/` on Linux. Supervised profiles

@@ -1,4 +1,4 @@
-"""Loopback-only UI for explicitly attached local Tonic sessions."""
+"""Loopback-only UI for explicitly attached local EasyAFK sessions."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

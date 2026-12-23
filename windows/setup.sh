@@ -9,14 +9,14 @@ main() {
     if [[ ! -d Tonic/.git ]]; then
         mkdir -p Tonic
         git -C Tonic init -q
-        git -C Tonic remote add origin https://github.com/keno-tech/Tonic.git
+        git -C Tonic remote add origin https://github.com/keno-tech/EasyAFK.git
     fi
     cd Tonic
     if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
         git fetch --depth=1 origin "$revision"
         git checkout --detach "$revision"
     fi
-    [[ $(git rev-parse HEAD) == "$revision" ]] || { echo "Unexpected Tonic version. Existing files were left alone."; exit 1; }
+    [[ $(git rev-parse HEAD) == "$revision" ]] || { echo "Unexpected EasyAFK version. Existing files were left alone."; exit 1; }
     git diff --quiet HEAD --ignore-submodules=all || { echo "Local source changes detected."; exit 1; }
     git submodule update --init --recursive --jobs 4
     [[ -x scripts/dashboard && -x scripts/check-place ]]

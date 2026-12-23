@@ -1,15 +1,15 @@
-# Tonic for Windows
+# EasyAFK for Windows
 
-This is an unsigned Windows launcher for Tonic. Use a 64-bit Windows 11 PC
+This is an unsigned Windows launcher for EasyAFK. Use a 64-bit Windows 11 PC
 or Windows 10 22H2 with current WSL 2, .NET Framework 4.8, virtualization
 enabled, an internet connection and at least 20 GiB of free disk space.
 Plan for several gigabytes of downloads and a first-time Linux build.
 
-1. Copy **TonicSetup.exe** to the PC and double-click it. Select **Install**.
+1. Copy **EasyAFKSetup.exe** to the PC and double-click it. Select **Install**.
 2. If WSL is missing, Windows may ask for administrator approval.
-   If Windows requires a restart, restart and open **Tonic Dashboard**
+   If Windows requires a restart, restart and open **EasyAFK**
    from your desktop. Windows security policy may block unsigned apps.
-3. The launcher builds Tonic, runs offline checks and opens the dashboard
+3. The launcher builds EasyAFK, runs offline checks and opens the dashboard
    at http://127.0.0.1:8765/. Keep the launcher open.
 4. For authorized testing, enter a numeric place ID in the launcher
    and choose **Start client**. The session prompt is in the new Linux
@@ -17,7 +17,7 @@ Plan for several gigabytes of downloads and a first-time Linux build.
    Never type a password, session value or authentication code in the
    place ID field. Repeat with a different test account for each client.
 
-Tonic is unofficial. Roblox can block a session or take action against
+EasyAFK is unofficial. Roblox can block a session or take action against
 an account. Successful installation does not establish game compatibility.
 Stop if Roblox declines the session. See the main README for account risks.
 
@@ -44,17 +44,17 @@ covers setup only. Client sessions use their own terminal. If Windows
 cannot run WSL, see https://learn.microsoft.com/windows/wsl/install.
 
 Closing the launcher stops the dashboard. Stop clients separately with
-Ctrl-C in their terminals. To remove Tonic, close those windows and read
+Ctrl-C in their terminals. To remove EasyAFK, close those windows and read
 the exact distribution name from `%LOCALAPPDATA%\Tonic\distro.txt`.
 Check it against `wsl --list --verbose` in PowerShell. Only if you intend
 to delete that distribution and all of its data, run
 `wsl --unregister YOUR_TONIC_DISTRO_NAME` using that exact name.
-Remove the Tonic Dashboard shortcut and the Tonic folder in LocalAppData.
+Remove the EasyAFK shortcut and the Tonic folder in LocalAppData.
 This leaves WSL and other distributions installed.
 
 ## Build
 
 From the repository root, with the .NET SDK and NuGet access, run
-`dotnet build windows/TonicSetup.csproj -c Release`. The standalone
-executable is `windows/bin/Release/net48/TonicSetup.exe`. Linux scripts
+`dotnet build windows/EasyAFKSetup.csproj -c Release`. The standalone
+executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts
 are embedded. The executable uses the Windows .NET Framework runtime.

@@ -17,9 +17,10 @@ internal sealed class Launcher : Form
 {
     const string Url = "http://127.0.0.1:8765/";
     const string ImageBase = "https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/";
+    // Folder, distribution and Linux user keep the original name so existing installs still open.
     static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tonic");
     static readonly string Wsl = Path.Combine(Environment.SystemDirectory, "wsl.exe");
-    static readonly string Exe = Path.Combine(Root, "TonicSetup.exe");
+    static readonly string Exe = Path.Combine(Root, "EasyAFKSetup.exe");
     static readonly string Ready = Path.Combine(Root, "ready-v1");
     static readonly string Log = Path.Combine(Root, "setup.log");
     static readonly object LogLock = new object();
@@ -38,15 +39,15 @@ internal sealed class Launcher : Form
         Application.SetCompatibleTextRenderingDefault(false);
         using (var mutex = new Mutex(true, @"Local\TonicDashboardSetup", out bool first))
         {
-            if (!first) { MessageBox.Show("Tonic is already open. Switch to its window to start a client.", "Tonic"); return; }
+            if (!first) { MessageBox.Show("EasyAFK is already open. Switch to its window to start a client.", "EasyAFK"); return; }
             try { Directory.CreateDirectory(Root); Application.Run(new Launcher()); }
-            catch (Exception e) { MessageBox.Show(e.Message, "Tonic setup"); }
+            catch (Exception e) { MessageBox.Show(e.Message, "EasyAFK setup"); }
         }
     }
 
     Launcher()
     {
-        Text = "Tonic for Windows";
+        Text = "EasyAFK for Windows";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -56,9 +57,9 @@ internal sealed class Launcher : Form
         BackColor = Color.FromArgb(17, 24, 39);
         ForeColor = Color.White;
         Font = new Font("Segoe UI", 10);
-        Add(title, 26, 18, 484, 42, "Install Tonic");
+        Add(title, 26, 18, 484, 42, "Install EasyAFK");
         title.Font = new Font("Segoe UI", 19, FontStyle.Bold);
-        Add(info, 28, 68, 474, 86, "Install a private Ubuntu environment with WSL 2, Docker Engine and Tonic. Allow 20 GB of free space and an internet connection. Windows may request administrator approval or a restart.");
+        Add(info, 28, 68, 474, 86, "Install a private Ubuntu environment with WSL 2, Docker Engine and EasyAFK. Allow 20 GB of free space and an internet connection. Windows may request administrator approval or a restart.");
         Add(status, 28, 162, 474, 51, "Setup never requests your Roblox login.");
         status.ForeColor = Color.FromArgb(174, 203, 232);
         Add(progress, 28, 221, 474, 7, "");
@@ -153,10 +154,11 @@ internal sealed class Launcher : Form
             File.Copy(Application.ExecutablePath, Exe, true);
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-        dynamic link = shell.CreateShortcut(Path.Combine(desktop, "Tonic Dashboard.lnk"));
+        File.Delete(Path.Combine(desktop, "Tonic Dashboard.lnk")); // Shortcut from before the rename.
+        dynamic link = shell.CreateShortcut(Path.Combine(desktop, "EasyAFK.lnk"));
         link.TargetPath = Exe;
         link.WorkingDirectory = Root;
-        link.Description = "Open Tonic and manage local clients";
+        link.Description = "Open EasyAFK and manage local clients";
         link.Save();
     }
 
@@ -240,7 +242,9 @@ internal sealed class Launcher : Form
         }) {
             for (int i = 0; i < 20; i++) {
                 try {
-                    if (client.GetStringAsync(Url).GetAwaiter().GetResult().Contains("<title>Tonic clients</title>")) return;
+                    string page = client.GetStringAsync(Url).GetAwaiter().GetResult();
+                    // The pinned build can predate the rename.
+                    if (page.Contains("<title>EasyAFK clients</title>") || page.Contains("<title>Tonic clients</title>")) return;
                 }
                 catch (HttpRequestException) { }
                 catch (TaskCanceledException) { }
@@ -255,7 +259,7 @@ internal sealed class Launcher : Form
         int build;
         if (!int.TryParse((string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", ""), out build) || build < 19045)
             throw new Exception("Use Windows 11 or Windows 10 version 22H2 with current WSL 2.");
-        Record(DateTime.Now + " Tonic setup");
+        Record(DateTime.Now + " EasyAFK setup");
         Shortcut();
         Report("Checking Windows Subsystem for Linux…", 4);
         if (!WslReady()) return false;
@@ -266,10 +270,10 @@ internal sealed class Launcher : Form
         if (!File.Exists(Ready) || Run(Linux("tonic", "/usr/bin/test -x /home/tonic/Tonic/scripts/dashboard"), null, false) != 0 ||
             Run(Linux("tonic", "/usr/bin/test -f /home/tonic/client.sh"), null, false) != 0 ||
             Run(Linux("tonic", "/usr/bin/docker image inspect tonic-local:dev"), null, false) != 0) {
-            Report("Building Tonic and testing offline. This can take several minutes.", 68);
+            Report("Building EasyAFK and testing offline. This can take several minutes.", 68);
             string script = Resource("setup.sh") + "\ncat > /home/tonic/client.sh <<'END_CLIENT'\n" + Resource("client.sh") + "\nEND_CLIENT\ncat > /home/tonic/dashboard-host.py <<'END_HOST'\n" + Resource("host.py") + "\nEND_HOST\n";
             if (Run(Linux("tonic", "/bin/bash -s"), script) != 0)
-                throw new Exception("Tonic build or offline test failed. Check the log and retry.");
+                throw new Exception("EasyAFK build or offline test failed. Check the log and retry.");
         }
         StartDashboard();
         File.WriteAllText(Ready, distro);
@@ -279,18 +283,18 @@ internal sealed class Launcher : Form
     async Task Install()
     {
         busy = true; action.Enabled = false; log.Enabled = true;
-        title.Text = File.Exists(Ready) ? "Opening Tonic" : "Setting up Tonic";
-        info.Text = "The first setup downloads Ubuntu, Docker and Tonic. Keep this window open while setup runs. You can check progress in the log.";
+        title.Text = File.Exists(Ready) ? "Opening EasyAFK" : "Setting up EasyAFK";
+        info.Text = "The first setup downloads Ubuntu, Docker and EasyAFK. Keep this window open while setup runs. You can check progress in the log.";
         try {
             if (!await Task.Run(() => Setup())) {
                 title.Text = "Restart Windows";
-                info.Text = "After restarting, open Tonic Dashboard on your desktop to continue.";
+                info.Text = "After restarting, open EasyAFK on your desktop to continue.";
                 Report("Windows needs to finish enabling WSL 2.", 8);
                 action.Text = "Retry";
                 return;
             }
             ready = true;
-            title.Text = "Tonic is running";
+            title.Text = "EasyAFK is running";
             info.Text = "Enter your Roblox place ID to launch a test client.";
             place.Visible = join.Visible = true;
             place.BringToFront(); join.BringToFront();
