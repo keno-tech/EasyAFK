@@ -7,8 +7,8 @@ multi-process test. The Android game engine is proprietary and is not bundled.
 
 ## Windows launcher
 
-[Download TonicSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.0.0-windows.1/TonicSetup.exe)
-or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.0.0-windows.1).
+[Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.1.0-windows.1/EasyAFKSetup.exe)
+or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.1.0-windows.1).
 This preview is unsigned.
 
 [Windows setup and build instructions](windows/README.md) cover the

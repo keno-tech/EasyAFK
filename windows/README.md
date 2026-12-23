@@ -54,8 +54,19 @@ Stop if Roblox declines the session. See the main README for account risks.
   The first live launch downloads and verifies the game package separately.
 - The launcher uses a fixed version. Reopening the shortcut starts the
   existing installation. It does not pull arbitrary changes from main.
+- A newer launcher keeps the Linux version you already have. To update that too,
+  stop your clients, close EasyAFK, delete `%LOCALAPPDATA%\Tonic\ready-v1` and
+  open EasyAFK again. Setup then rebuilds. Saved accounts are kept.
+- Idle clients are parked once in the game. WSL's own swap is not encrypted, so
+  by default this limits only CPU, not memory. See [Park idle clients](../README.md#park-idle-clients).
 
 ## Troubleshooting and removal
+
+**"Virtualization is turned off in this PC's BIOS"** means Windows cannot start
+Linux until you change a BIOS setting. Restart, open the BIOS (usually Del or F2)
+and turn on **SVM Mode** on AMD or **Intel Virtualization Technology** on Intel.
+Save, start Windows and open EasyAFK again. To check it in Windows, open Task
+Manager, then Performance and CPU. Virtualization should say Enabled.
 
 **View setup log** opens the local log. Check available disk space,
 WSL updates, CPU virtualization and port 8765 before retrying. The log

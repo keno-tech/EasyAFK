@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Management;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
@@ -168,10 +170,29 @@ internal sealed class Launcher : Form
         link.Save();
     }
 
+    static object Wmi(string query, string property)
+    {
+        using (var search = new ManagementObjectSearcher(query))
+        using (var found = search.Get())
+            return found.Cast<ManagementBaseObject>().Select(o => o[property]).FirstOrDefault();
+    }
+
+    /// <summary>Whether Windows can start WSL 2 now. "wsl --status" succeeds even when it cannot.</summary>
+    static bool VirtualMachinesReady()
+    {
+        bool running = Equals(Wmi("SELECT HypervisorPresent FROM Win32_ComputerSystem", "HypervisorPresent"), true);
+        // Windows reports the firmware setting only while its hypervisor is not running.
+        if (!running && Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") == "AMD64" &&
+            Equals(Wmi("SELECT VirtualizationFirmwareEnabled FROM Win32_Processor", "VirtualizationFirmwareEnabled"), false))
+            throw new Exception("Virtualization is turned off in this PC's BIOS, so Linux cannot start. Restart into the BIOS, turn on SVM Mode (AMD) or Intel Virtualization Technology, save, then open EasyAFK again.");
+        return running && Equals(Wmi("SELECT InstallState FROM Win32_OptionalFeature WHERE Name='VirtualMachinePlatform'", "InstallState"), 1u);
+    }
+
     bool WslReady()
     {
         if (!File.Exists(Wsl)) throw new Exception("WSL is missing. Update Windows and install WSL 2 first.");
-        if (Run("--status", null, false) == 0) return true;
+        bool virtualMachines = VirtualMachinesReady();
+        if (virtualMachines && Run("--status", null, false) == 0) return true;
         Report("Approve Windows Subsystem for Linux setup in the Windows prompt.", 7);
         using (var p = Process.Start(new ProcessStartInfo(Wsl, "--install --no-distribution") {
             UseShellExecute = true, Verb = "runas"
@@ -181,7 +202,8 @@ internal sealed class Launcher : Form
             if (p.ExitCode != 0)
                 throw new Exception("WSL installation failed. Check virtualization and Windows Update.");
         }
-        return Run("--status", null, false) == 0;
+        // Turning on virtual machines takes effect after a restart.
+        return virtualMachines && Run("--status", null, false) == 0;
     }
 
     void Import()
