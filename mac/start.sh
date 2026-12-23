@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bring up what the dashboard needs. EasyAFK.app runs one step at a time and
-# shows stderr to the user if a step fails.
+# shows stderr to the user if a step fails, or stdout as a notification if it works.
 # Usage: start.sh vm|dashboard REPO
 set -euo pipefail
 
@@ -44,6 +44,14 @@ start_vm() {
         fail "EasyAFK needs its first-time setup. In Terminal, run: cd $(printf %q "$repo") && DOCKER_CONTEXT=$DOCKER_CONTEXT ./scripts/offline setup"
 }
 
+# Saver moves the memory of idle clients to encrypted swap. The VM forgets it on
+# every restart, so ask each time. Clients still run without it, using more memory.
+start_swap() {
+    perl -e 'alarm shift; exec @ARGV' "${EASYAFK_SWAP_SECONDS:-60}" \
+        colima ssh -p "$profile" -- sudo bash -s on auto <"$repo/scripts/host-swap" >>"$log" 2>&1 ||
+        echo "Swap is off, so each account uses more memory. Details are in $log"
+}
+
 start_dashboard() {
     if dashboard_ready; then return; fi
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -70,7 +78,7 @@ for tool in docker colima python3; do
 done
 
 case "$step" in
-    vm) start_vm ;;
+    vm) start_vm; start_swap ;;
     dashboard) start_dashboard ;;
     *) fail "Usage: start.sh vm|dashboard REPO" ;;
 esac

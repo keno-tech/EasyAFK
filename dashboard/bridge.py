@@ -66,7 +66,31 @@ def resources():
 PROFILE = Path("/tmp/.local/share/tonic/profiles/test")
 
 
+LOG_TAIL = 1 << 20
+
+
+def reason(log):
+    """What ended the game since the last join: Roblox's code and refused joins."""
+    since = log.rpartition("game_join_loadtime")[2]
+    codes = re.findall(r"disconnect reason to ([0-9]{3})|Disconnection Notification[.] Reason: ([0-9]{3})", since)
+    code = int("".join(codes[-1])) if codes else None
+    if code is None and "Lost connection to the game server" in since:
+        code = 277
+    # The engine repeats old lines, so count each response once.
+    refused = re.findall(r"HttpResponse[(]#([0-9]+) [^\n]*/join-game[^\n]*challengedByGcs", since)
+    return {"code": code, "challenges": len(set(refused))}
+
+
+def why():
+    logs = (PROFILE / "data/files/appData/logs").glob("*.log")
+    with max(logs, key=lambda path: path.stat().st_mtime).open("rb") as log:
+        log.seek(max(0, log.seek(0, os.SEEK_END) - LOG_TAIL))
+        return reason(log.read().decode(errors="replace"))
+
+
 def request(command):
+    if command["op"] == "why":
+        return why()
     data = json.dumps(command).encode()
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(9)

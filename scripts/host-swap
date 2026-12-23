@@ -14,7 +14,7 @@ zswap=/sys/module/zswap/parameters
 # Minimal hosts and WSL lack the udev rules that cryptsetup otherwise waits for.
 export DM_DISABLE_UDEV=1
 
-usage() { echo 'Usage: host-swap on [GiB] | off | status' >&2; exit 2; }
+usage() { echo 'Usage: host-swap on [GiB|auto] | off | status' >&2; exit 2; }
 active() { grep -q "^$(readlink -f "/dev/mapper/$name" 2>/dev/null || echo none) " /proc/swaps; }
 
 restore() {
@@ -38,13 +38,23 @@ setting() {
     if echo "$2" > "$1" 2>/dev/null; then echo "$1 $old" >> "$saved"; fi
 }
 
+# Up to 24 GiB, leaving 15 GiB of disk for client caches and builds.
+auto_size() {
+    local size=$(( $(free_gib) - 15 ))
+    (( size >= 4 )) || { echo 'Too little disk free for swap. Free up at least 19 GiB.' >&2; exit 1; }
+    echo $(( size < 24 ? size : 24 ))
+}
+
+free_gib() { df -Pk "$(dirname "$file")" | awk 'END{print int($4/1048576)}'; }
+
 on() {
     local gib=${1:-8} loop free
-    [[ "$gib" =~ ^[1-9][0-9]{0,2}$ ]] || usage
+    [[ "$gib" == auto || "$gib" =~ ^[1-9][0-9]{0,2}$ ]] || usage
     if active; then echo 'Already on.'; status; return; fi
     command -v cryptsetup >/dev/null || { echo 'Install cryptsetup first (apt-get install cryptsetup-bin).' >&2; exit 1; }
     teardown
-    free=$(df -Pk "$(dirname "$file")" | awk 'END{print int($4/1048576)}')
+    if [[ "$gib" == auto ]]; then gib=$(auto_size); fi
+    free=$(free_gib)
     (( free >= gib + 5 )) || { echo "Only $free GiB of disk free. Choose a smaller size." >&2; exit 1; }
     trap 'teardown' ERR
     (umask 077; fallocate -l "${gib}G" "$file")

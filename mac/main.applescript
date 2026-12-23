@@ -7,12 +7,13 @@ on run
 		set progress completed steps to 0
 		set progress description to "Starting EasyAFK…"
 		set progress additional description to "Starting the Docker VM. This can take a minute."
-		runStep("vm")
+		set swapNote to runStep("vm")
 		set progress completed steps to 1
 		set progress additional description to "Starting the dashboard."
 		runStep("dashboard")
 		set progress completed steps to 2
 		open location dashboardURL
+		if swapNote is not "" then display notification swapNote with title "EasyAFK"
 	on error message number code
 		if code is -128 then return
 		activate
@@ -25,6 +26,6 @@ on runStep(stepName)
 	set repo to do shell script "cat " & quoted form of (resources & "repo-path")
 	-- Starting the VM can outlast the default two-minute reply limit.
 	with timeout of 900 seconds
-		do shell script quoted form of (resources & "start.sh") & " " & stepName & " " & quoted form of repo
+		return do shell script quoted form of (resources & "start.sh") & " " & stepName & " " & quoted form of repo
 	end timeout
 end runStep

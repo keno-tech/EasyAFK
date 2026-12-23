@@ -439,15 +439,43 @@ pub fn drain_ipc_input(handle: i64) -> usize {
 }
 
 /// Drain queued host window events and control-plane input into
-/// `android::input`.
-pub fn pump_input_events(handle: i64) {
-    let _ = drain_ipc_input(handle);
+/// `android::input`. Returns how much player input there was.
+pub fn pump_input_events(handle: i64) -> usize {
+    let mut count = drain_ipc_input(handle);
     for _ in 0..MAX_EVENTS_PER_PUMP {
         let Some(event) = headless::poll_window_event() else {
             break;
         };
         dispatch_event(handle, &event);
+        // The window redrawing is not somebody playing.
+        count += usize::from(!matches!(
+            event.event_type,
+            WINDOW_EVENT_REDRAW | WINDOW_EVENT_RESIZE | WINDOW_EVENT_CLOSE
+        ));
     }
+    count
+}
+
+/// Move the pointer one pixel, through the same path as a real mouse, so an
+/// unattended client is not disconnected for being idle.
+pub fn nudge_pointer(handle: i64, awake: &mut super::stay_awake::StayAwake) {
+    let (width, height) = super::canvas_size();
+    let at = super::input::pointer_seen_at().unwrap_or((width as f32 / 2.0, height as f32 / 2.0));
+    let (x, y) = awake.nudge(at, width);
+    apply_queued_input(
+        handle,
+        QueuedInput::Mouse {
+            action: MouseAction::Move,
+            x,
+            y,
+            // Stated outright: an untouched client has no last position to work it out from.
+            dx: x - at.0,
+            dy: 0.0,
+            button: 0,
+            wheel: 0.0,
+        },
+    );
+    println!("[input] no input for a while: moved the pointer one pixel to stay in the game");
 }
 
 #[cfg(test)]
@@ -456,6 +484,18 @@ pub(crate) static QUEUE_TEST_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nudge_reaches_the_pointer_path_and_moves_one_pixel() {
+        let _lock = QUEUE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut awake = super::super::stay_awake::StayAwake::new(Instant::now());
+        enqueue_mouse(MouseAction::Move, 200.0, 100.0, 0.0, 0.0, 0, 0.0).unwrap();
+        assert_eq!(drain_ipc_input(0), 1);
+        nudge_pointer(0, &mut awake);
+        assert_eq!(super::super::input::pointer_seen_at(), Some((201.0, 100.0)));
+        nudge_pointer(0, &mut awake);
+        assert_eq!(super::super::input::pointer_seen_at(), Some((200.0, 100.0)));
+    }
 
     #[test]
     fn ipc_input_queue_validates_and_drains_on_the_pump() {

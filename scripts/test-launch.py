@@ -58,6 +58,11 @@ class LaunchTests(unittest.TestCase):
         for name in (title, 'Tonic clients'):
             self.assertIn(f'"<title>{name}</title>"', launcher)
 
+    def test_a_session_has_no_time_limit(self):
+        command = launch.RUN[launch.RUN.index("exec "):]
+        self.assertTrue(command.startswith("exec /shared/runtime "), command)
+        self.assertIn(" --run 0 ", command)
+
     def test_long_hidden_paste(self):
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)

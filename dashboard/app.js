@@ -14,6 +14,7 @@ const VIEWPORT = Object.freeze({ width: 1280, height: 720 });
 const SAVER = Object.freeze({ mode: 'minimal', fps: 1 });
 const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 15 });
 const PREVIEW = Object.freeze({ mode: 'cpu-render', fps: 5 });
+const SYNC_FRAME_MS = 1000; // The accounts following along. The one being steered updates much faster.
 const COMMAND = './scripts/check-place --dashboard PLACE_ID';
 
 // Browser KeyboardEvent.code -> Linux evdev code.
@@ -52,7 +53,12 @@ const state = {
   picked: new Set(), // saved labels ticked for a bulk game change
   profiles: [],    // validated copy of the shortcuts in browser storage
   selectedId: null,
-  control: null,   // { id, since } - the only client that can receive input
+  control: null,   // { id, ids, since } - ids receive input. The first is id, the one on screen.
+  sync: false,     // steer every ticked client together
+  syncOff: new Set(), // clients left out of sync
+  taking: false,      // control is starting
+  troubled: new Set(), // synced clients that failed the last status check
+  behind: new Set(),  // synced clients still working through earlier input
   draftDirty: false,
   epoch: 0,        // invalidates list responses that started before a change
   lastInput: '',
@@ -145,6 +151,26 @@ function stateTone(value) {
   return /run|game|idle|ready/i.test(text) ? 'good' : '';
 }
 
+const STOPPED = {
+  security: 'Needs a security check',
+  gave_up: 'Could not rejoin',
+};
+
+/* The status line for one client: what it is doing, or why it is not in its game. */
+function clientStatus(client) {
+  const plan = client.rejoin;
+  if (!plan) return { text: formatState(client.state), tone: stateTone(client.state) };
+  if (plan.phase === 'trying') return { text: 'Rejoining…', tone: 'wait' };
+  if (plan.phase === 'stopped') {
+    return { text: STOPPED[plan.reason] || `Ended by Roblox (${plan.code})`, tone: 'bad' };
+  }
+  const wait = plan.wait_s >= 90 ? `${Math.round(plan.wait_s / 60)} min` : `${plan.wait_s} s`;
+  return { text: plan.wait_s ? `Rejoining in ${wait}` : 'Waiting to rejoin', tone: 'wait' };
+}
+
+const canRejoin = (client) => !client.demo && Boolean(client.place_id) && client.rejoin?.phase !== 'trying'
+  && (Boolean(client.rejoin) || ['idle', 'disconnected', 'connection_lost'].includes(client.state));
+
 function toast(message, tone = '', action = null) {
   const node = element('div', 'toast', message);
   node.dataset.tone = tone;
@@ -183,9 +209,11 @@ async function refreshList() {
         if (state.launch.state === 'cancelled') toast(state.canSignIn ? `${before.name} was not started.` : `${before.name} sign-in cancelled or timed out.`);
         if (state.launch.state === 'failed') toast(`${before.name} could not start. Check Docker, available memory and session validity.`, 'bad');
         if (state.launch.state === 'expired') toast(`Roblox ended the sign-in for ${before.name}. Choose Start to sign in again.`, 'bad');
-      }
+        if (state.launch.state === 'failed') noteStartFailure();
+      } else if (before?.state === 'pending' && !state.launch) startFailures = 0;
       acceptClients(data.clients);
       settleSignIn(data.signin);
+      startNext();
     }
     setConnection(null);
   } catch (error) {
@@ -251,6 +279,7 @@ function setConnection(problem) {
 
 function acceptClients(clients) {
   const previous = selected();
+  const known = new Set(state.clients.map((client) => client.id));
   state.clients = clients;
   if (previous && !isRendering(previous) && selected() && isRendering(selected())) wakeFocusLoop();
   const firstLoad = !state.loaded;
@@ -265,8 +294,18 @@ function acceptClients(clients) {
   if (state.control) {
     const client = findClient(state.control.id);
     const settled = Date.now() - state.control.since > MODE_GRACE_MS;
-    if (!client) stopControl({ gone: true });
+    if (!client) loseLead();
     else if (!isRendering(client) && settled) stopControl();
+    if (state.control) {
+      const troubled = state.control.ids.filter((id) => id !== state.control.id
+        && !(findClient(id) && canSync(findClient(id)) && (isRendering(findClient(id)) || !settled)));
+      dropFollowers(troubled.filter((id) => !findClient(id) || state.troubled.has(id)));
+      state.troubled = new Set(troubled); // One missed status check is not enough to drop a client.
+    }
+  }
+  state.syncOff = new Set([...state.syncOff].filter((id) => ids.has(id)));
+  if (state.control && state.sync) { // A client that arrives now waits to be ticked.
+    for (const client of clients) if (!known.has(client.id)) state.syncOff.add(client.id);
   }
   // Focus needs a client. Later arrivals never pull the user out of the roster.
   if (!clients.length) state.view = 'overview';
@@ -286,66 +325,271 @@ function patchClient(id, changes) {
 
 /* ---------- Actions ---------- */
 
-async function tune(id, { mode, fps }) {
-  if (busy.has(id)) return false;
-  busy.add(id);
-  render();
-  try {
-    await api({ op: 'tune', id, mode, fps });
-    patchClient(id, { mode, fps });
-    frameErrors.delete(id);
-    return true;
-  } catch (error) {
+const changing = new Map(); // id -> settings on their way to the client
+const queued = new Map(); // id -> { settings, waiters }: the newest change asked for while an earlier one runs
+
+/** The settings a client has, or will have once the changes under way are done. */
+const heading = (id) => queued.get(id)?.settings || changing.get(id) || findClient(id);
+
+/** Change several clients at once. Returns the ids that changed. A busy client changes as soon as it can. */
+async function tuneAll(ids, settings) {
+  const later = ids.filter((id) => busy.has(id));
+  const [changed, ...waited] = await Promise.all([
+    tuneNow(ids.filter((id) => !busy.has(id)), settings),
+    ...later.map((id) => tuneLater(id, settings))]);
+  return ids.filter((id) => changed.includes(id) || waited[later.indexOf(id)]);
+}
+
+function tuneLater(id, settings) {
+  return new Promise((resolve) => {
+    const earlier = queued.get(id);
+    const same = earlier && matches(earlier.settings, settings);
+    if (earlier && !same) for (const waiter of earlier.waiters) waiter(false);
+    queued.set(id, { settings, waiters: [...(same ? earlier.waiters : []), resolve] });
+  });
+}
+
+/** Clients are free again. Make the change that was asked for in the meantime. */
+function runQueued(ids) {
+  for (const id of ids) {
+    const next = queued.get(id);
+    if (!next) continue;
+    queued.delete(id);
     const client = findClient(id);
-    toast(`${client ? client.name : 'Client'}: ${errorText(error)}`, 'bad');
-    return false;
-  } finally {
-    busy.delete(id);
-    render();
-    if (id === state.selectedId) wakeFocusLoop();
+    const change = client && client.state !== 'shutting_down' ? tuneNow([id], next.settings) : Promise.resolve([]);
+    change.then((changed) => { for (const waiter of next.waiters) waiter(changed.length > 0); });
   }
 }
 
+async function tuneNow(ids, { mode, fps }) {
+  if (!ids.length) return [];
+  const names = (list) => list.map((id) => findClient(id)?.name || 'Client').join(', ');
+  for (const id of ids) {
+    busy.add(id);
+    changing.set(id, { mode, fps });
+  }
+  render();
+  try {
+    if (mode === 'minimal') await inputsSent(); // Keys are let go of before a client slows down.
+    const { failed } = await api({ op: 'tune', ids, mode, fps });
+    const changed = ids.filter((id) => !failed.includes(id));
+    for (const id of changed) {
+      patchClient(id, { mode, fps });
+      frameErrors.delete(id);
+    }
+    if (failed.length) toast(`${names(failed)}: could not change settings. Try again.`, 'bad');
+    return changed;
+  } catch (error) {
+    toast(`${names(ids)}: ${errorText(error)}`, 'bad');
+    return [];
+  } finally {
+    for (const id of ids) {
+      busy.delete(id);
+      changing.delete(id);
+    }
+    runQueued(ids);
+    render();
+    if (ids.includes(state.selectedId)) wakeFocusLoop();
+  }
+}
+
+const tune = async (id, settings) => (await tuneAll([id], settings)).length > 0;
+
 async function applySettings(id, settings) {
-  if (settings.mode === 'minimal' && state.control && state.control.id === id) stopControl({ save: false });
+  if (settings.mode === 'minimal' && state.control) {
+    if (state.control.id === id) stopControl({ save: false });
+    else if (state.control.ids.includes(id)) {
+      setSynced(id, false);
+      return true;
+    }
+  }
   const ok = await tune(id, settings);
   if (ok && id === state.selectedId) state.draftDirty = false;
   render();
   return ok;
 }
 
+let turn = 0; // Goes up whenever control starts or stops, so late replies know they are out of date.
+
 async function takeControl(settings) {
   const id = state.selectedId;
   const client = selected();
-  if (!client) return;
+  if (!client || state.taking) return;
   if (state.control && state.control.id !== id) stopControl();
-  if (!matches(client, settings) && !(await applySettings(id, settings))) return;
-  if (state.selectedId !== id || state.view !== 'focus' || !findClient(id)) return;
-  state.control = { id, since: Date.now() };
+  if (state.control) {
+    if (matches(heading(id), settings) || await applySettings(id, settings)) stage.focus({ preventScroll: true });
+    return;
+  }
+  // Everyone switches at the same time, so nobody misses the first input.
+  const session = ++turn;
+  state.taking = true;
+  const [ok, ready] = await Promise.all([
+    matches(heading(id), settings) || wake([id], settings).then((woken) => woken.length > 0),
+    wakeFollowers(syncTargets())]);
+  state.taking = false;
+  const current = ok && session === turn && state.selectedId === id && state.view === 'focus' && findClient(id) && !document.hidden;
+  if (!current) {
+    rest([id, ...ready]);
+    return render();
+  }
+  // The switch may have been turned off, or a box unticked, while they were waking up.
+  const wanted = state.sync ? ready.filter((item) => findClient(item) && !state.syncOff.has(item)) : [];
+  rest(ready.filter((item) => !wanted.includes(item)));
+  state.draftDirty = false;
+  state.control = { id, ids: [id, ...wanted], since: Date.now(), session };
+  state.behind = new Set();
   state.lastInput = '';
   stage.focus({ preventScroll: true });
   wakeFocusLoop();
+  wakeSyncLoop();
   render();
 }
 
-function stopControl({ gone = false, save = true } = {}) {
-  const id = state.control?.id;
+function stopControl({ gone = false, save = true, saveOthers = true } = {}) {
+  turn += 1; // Also calls off control that is still starting.
   if (!state.control) return;
+  const { id, ids } = state.control;
   if (gone) forgetInputs();
   else releaseInputs();
   state.control = null;
   state.lastInput = '';
   $('cursor').hidden = true;
   render();
-  if (save && !gone && findClient(id) && isRendering(findClient(id))) tune(id, SAVER);
+  rest(ids.filter((item) => (item === id ? save && !gone : saveOthers)));
+}
+
+/* ---------- Synced controls ---------- */
+
+const canSync = (client) => Boolean(client.mode) && client.rejoin?.phase !== 'trying' && !['starting', 'shutting_down', 'connection_lost'].includes(client.state);
+const isSynced = (id) => Boolean(state.control) && state.control.ids.length > 1 && state.control.ids.includes(id);
+const syncTargets = () => (state.sync ? state.clients
+  .filter((client) => client.id !== state.selectedId && canSync(client) && !state.syncOff.has(client.id))
+  .map((client) => client.id) : []);
+
+/** Rendering costs about one core per client at 15 FPS, so larger groups follow at a lower rate. */
+function followSettings(count) {
+  if (count <= 4) return MANUAL;
+  return { mode: 'cpu-render', fps: count <= 8 ? 8 : 5 };
+}
+
+const waking = new Map(); // id -> the newest request to start it rendering
+
+/** Start rendering on clients that will be controlled. Returns the ones that are ready. */
+async function wake(ids, settings) {
+  const request = {};
+  for (const id of ids) waking.set(id, request);
+  const ready = await tuneAll(ids, settings);
+  const mine = ids.filter((id) => waking.get(id) === request); // A newer request owns the rest.
+  for (const id of mine) waking.delete(id);
+  // After a timeout the client may have changed anyway, so it goes back to Saver.
+  rest(mine.filter((id) => !ready.includes(id)), true);
+  return ready.filter((id) => mine.includes(id));
+}
+
+async function wakeFollowers(ids, following = []) {
+  if (!ids.length) return [];
+  const settings = followSettings(1 + following.length + ids.length);
+  const slower = following.filter((id) => heading(id)?.fps > settings.fps);
+  if (slower.length) tuneAll(slower, settings);
+  return wake(ids, settings);
+}
+
+/** Return clients to Saver, except any that are controlled or about to be. */
+function rest(ids, unsure = false) {
+  const resting = ids.filter((id) => findClient(id) && !waking.has(id) && !state.control?.ids.includes(id)
+    && (unsure || isRendering(heading(id))));
+  if (resting.length) tuneAll(resting, SAVER);
+}
+
+function setMembers(ids) {
+  releaseInputs(); // Nobody joins or leaves with a key held down.
+  state.control = { ...state.control, ids, since: Date.now() };
+  state.behind = new Set([...state.behind].filter((id) => ids.includes(id)));
+}
+
+async function addFollowers(ids) {
+  const { id: leader, ids: members, session } = state.control;
+  const joining = ids.filter((id) => !members.includes(id));
+  const ready = await wakeFollowers(joining, members.filter((id) => id !== leader));
+  // Control may have ended, or the box been unticked, in the meantime.
+  const wanted = ready.filter((id) => state.control?.session === session && state.sync
+    && findClient(id) && !state.syncOff.has(id) && !state.control.ids.includes(id));
+  if (wanted.length) setMembers([...state.control.ids, ...wanted]);
+  rest(ready);
+  wakeSyncLoop();
+  if (wanted.length) stage.focus({ preventScroll: true });
+  render();
+}
+
+function removeFollowers(ids) {
+  setMembers(state.control.ids.filter((id) => !ids.includes(id)));
+  rest(ids);
+  stage.focus({ preventScroll: true });
+  render();
+}
+
+/** Followers that stopped by themselves. */
+function dropFollowers(ids) {
+  if (!ids.length) return;
+  for (const id of ids) state.syncOff.add(id);
+  const names = ids.map((id) => findClient(id)?.name).filter(Boolean);
+  removeFollowers(ids);
+  toast(names.length ? `${names.join(', ')} left sync` : 'A synced client closed', 'bad');
+}
+
+/** The client on screen closed. Carry on from the next synced one. */
+function loseLead() {
+  const next = state.control.ids.find((id) => id !== state.control.id && findClient(id));
+  if (!next) return stopControl({ gone: true });
+  toast('The client you were steering closed. You now steer another synced one.', 'bad');
+  state.control = { ...state.control, ids: state.control.ids.filter((id) => id !== state.control.id) };
+  lead(next); // Also lets go of held keys on the clients that are left.
+}
+
+/** Steer from another synced client. Everyone stays in sync. */
+function lead(id) {
+  releaseInputs();
+  state.selectedId = id;
+  state.draftDirty = false;
+  const others = state.control.ids.filter((item) => item !== id);
+  state.control = { ...state.control, id, ids: [id, ...others], since: Date.now() };
+  // The one on screen runs smoothly. The one it replaces drops to the pace of the rest.
+  const pace = followSettings(1 + others.length);
+  const faster = others.filter((item) => heading(item)?.fps > pace.fps);
+  if (heading(id).fps < MANUAL.fps) tuneAll([id], MANUAL);
+  if (faster.length) tuneAll(faster, pace);
+  stage.focus({ preventScroll: true });
+  wakeFocusLoop();
+}
+
+function setSync(on) {
+  state.sync = on;
+  if (!on) {
+    if (state.control) removeFollowers(state.control.ids.filter((id) => id !== state.control.id));
+  } else if (state.control) addFollowers(syncTargets());
+  else toggleControl();
+  wakeSyncLoop();
+  render();
+}
+
+function setSynced(id, on) {
+  if (on) state.syncOff.delete(id);
+  else state.syncOff.add(id);
+  if (state.control && state.sync) {
+    if (!on) {
+      if (state.control.ids.includes(id)) removeFollowers([id]);
+    } else if (!state.control.ids.includes(id)) addFollowers([id]);
+  }
+  render();
 }
 
 async function saverAll() {
-  stopControl({ save: false });
-  const targets = state.clients.filter((client) => !matches(client, SAVER));
+  stopControl({ save: false, saveOthers: false });
+  const targets = state.clients.filter((client) => !matches(heading(client.id), SAVER));
   if (!targets.length) return toast('Every client is already in Saver');
-  const results = await Promise.all(targets.map((client) => applySettings(client.id, SAVER)));
-  const saved = results.filter(Boolean).length;
+  const changed = await tuneAll(targets.map((client) => client.id), SAVER);
+  if (changed.includes(state.selectedId)) state.draftDirty = false;
+  const saved = changed.length;
   toast(`${saved} of ${targets.length} clients switched to Saver`, saved === targets.length ? '' : 'bad');
   render();
 }
@@ -371,23 +615,88 @@ async function shutdownSelected() {
     accept: 'Shut down', cancel: 'Keep running', danger: true,
   });
   if (!confirmed || busy.has(client.id)) return;
+  if (await shutDown(client)) toast(`${client.name} is shutting down`);
+}
+
+async function shutDown(client) {
   if (state.control && state.control.id === client.id) stopControl({ save: false });
   busy.add(client.id);
   render();
   try {
     await api({ op: 'shutdown', id: client.id });
     patchClient(client.id, { state: 'shutting_down' });
-    toast(`${client.name} is shutting down`);
+    return true;
   } catch (error) {
     toast(`${client.name}: ${errorText(error)}`, 'bad');
+    return false;
   } finally {
     busy.delete(client.id);
+    runQueued([client.id]);
     render();
   }
 }
 
+const canShutDown = (client) => client.state !== 'shutting_down' && !busy.has(client.id);
+
+async function shutdownAll() {
+  const names = state.clients.filter(canShutDown).map((client) => client.name).join(', ');
+  const confirmed = await confirmAction({
+    title: 'Shut down all clients?', text: `${names} will disconnect and stop.`,
+    accept: 'Shut down all', cancel: 'Keep running', danger: true,
+  });
+  if (!confirmed) return;
+  startQueue = [];
+  stopControl({ save: false, saveOthers: false });
+  const targets = state.clients.filter(canShutDown);
+  const done = (await Promise.all(targets.map(shutDown))).filter(Boolean).length;
+  const late = state.launch?.state === 'pending' ? ` ${state.launch.name} is still starting and will appear when it is ready.` : '';
+  toast(`Shutting down ${done} of ${targets.length} clients.${late}`, done === targets.length ? '' : 'bad');
+}
+
+/* Start all: one account after another, because each join needs the computer to itself. */
+
+let startQueue = []; // Names still waiting for their turn.
+let startFailures = 0;
+
+/** Saved accounts that can start without asking for anything. */
+const startable = () => (state.canLaunch && state.nativePrompt ? state.profiles.filter((profile) => !isRunning(profile.name)
+  && (!state.canSignIn || hasLogin(profile))
+  && !(state.launch?.state === 'pending' && sameName(state.launch.name, profile.name))) : []);
+
+function startAll() {
+  if (startQueue.length) {
+    startQueue = [];
+    toast('The remaining accounts will not start.');
+    return render();
+  }
+  const ready = sortProfiles(startable());
+  const skipped = state.profiles.filter((profile) => !isRunning(profile.name) && state.canSignIn && !hasLogin(profile)).length;
+  startQueue = ready.map((profile) => profile.name);
+  startFailures = 0;
+  toast(`Starting ${ready.length} account${ready.length === 1 ? '' : 's, one at a time. Keep this page open'}.${skipped ? ` Sign-in needed for ${skipped} more.` : ''}`);
+  startNext();
+  render();
+}
+
+function startNext() {
+  if (!startQueue.length || launchRequest || state.launch?.state === 'pending') return;
+  const [name, ...rest] = startQueue;
+  startQueue = rest;
+  if (startable().some((profile) => profile.name === name)) launchProfile(name, { quiet: true });
+  else startNext();
+}
+
+/** A start failed. One bad account is skipped, but two in a row means the computer is full. */
+function noteStartFailure() {
+  startFailures += 1;
+  if (startFailures < 2 || !startQueue.length) return;
+  toast(`Stopped starting accounts after two failures in a row. ${startQueue.length} did not start.`, 'bad');
+  startQueue = [];
+}
+
 function selectClient(id) {
-  if (id !== state.selectedId) {
+  if (id !== state.selectedId && isSynced(id)) lead(id);
+  else if (id !== state.selectedId) {
     stopControl();
     state.selectedId = id;
     state.draftDirty = false;
@@ -423,6 +732,7 @@ async function fetchFrame(id) {
     const client = findClient(id);
     if (client) renderTile(client);
     if (client && id === state.selectedId) renderStage(client);
+    else if (client) renderFollower(client);
   }
 }
 
@@ -448,6 +758,26 @@ async function focusStep(run) {
   focusTimer = setTimeout(focusStep, delay, run);
 }
 
+let syncTimer = 0;
+
+function wakeSyncLoop() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncStep, 0);
+}
+
+/** Refresh the clients following along, one at a time, so steering stays smooth. */
+async function syncStep() {
+  clearTimeout(syncTimer);
+  if (document.hidden || !state.control || state.control.ids.length < 2) return;
+  const now = Date.now();
+  const [next] = state.control.ids
+    .filter((id) => id !== state.control.id && findClient(id) && isRendering(findClient(id)) && now - lastAttempt(id) >= SYNC_FRAME_MS)
+    .sort((a, b) => lastAttempt(a) - lastAttempt(b));
+  if (next) await fetchFrame(next);
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncStep, next ? 30 : 150);
+}
+
 let tileTimer = 0;
 
 const lastAttempt = (id) => Math.max(
@@ -459,7 +789,7 @@ async function tileStep() {
   const now = Date.now();
   const [next] = state.clients
     .filter((client) => isRendering(client) && visibleTiles.has(client.id)
-      && !(state.view === 'focus' && client.id === state.selectedId)
+      && !(state.view === 'focus' && client.id === state.selectedId) && !isSynced(client.id)
       && now - lastAttempt(client.id) >= TILE_FRAME_MS)
     .sort((a, b) => lastAttempt(a.id) - lastAttempt(b.id));
   if (next) await fetchFrame(next.id);
@@ -495,6 +825,7 @@ function render() {
     }
   }
   renderTiles();
+  renderSync();
   renderRoster();
   if ($('profiles').open) renderLogin();
   if (client) {
@@ -563,7 +894,21 @@ function renderRoster() {
   if (state.loaded) state.picked = new Set([...state.picked].filter((name) => names.has(name)));
   renderAccounts(saved);
   renderSelection(saved);
+  renderAllButtons();
   renderRosterEmpty(state.loaded && !running && !saved.length, query);
+}
+
+function renderAllButtons() {
+  const overview = state.view === 'overview';
+  const ready = startable().length;
+  const up = state.clients.filter((client) => client.state !== 'shutting_down').length;
+  $('start-all').hidden = !overview || (!ready && !startQueue.length);
+  $('start-all').classList.toggle('primary', !startQueue.length);
+  $('start-all-icon').setAttribute('href', startQueue.length ? '#i-close' : '#i-play');
+  setText($('start-all-label'), startQueue.length ? `Stop starting (${startQueue.length} left)` : `Start all (${ready})`);
+  $('shutdown-all').hidden = !overview || !up;
+  $('shutdown-all').disabled = !state.clients.some(canShutDown);
+  setText($('shutdown-all-label'), `Shut down all (${up})`);
 }
 
 function renderSelection(listed) {
@@ -665,7 +1010,8 @@ function renderAccounts(profiles) {
     setText(view.place, place);
     const messages = { signin: 'Signing in…', pending: 'Starting…', cancelled: 'Cancelled', failed: 'Launch failed' };
     const signInNeeded = state.canSignIn && !hasLogin(profile);
-    setText(view.status, messages[launch] || (signInNeeded ? 'Sign-in needed' : 'Not running'));
+    const waiting = startQueue.includes(name);
+    setText(view.status, waiting ? 'Waiting to start' : messages[launch] || (signInNeeded ? 'Sign-in needed' : 'Not running'));
     const active = launch === 'pending' || launch === 'signin';
     view.status.dataset.tone = active ? 'wait' : launch === 'failed' ? 'bad' : '';
     view.root.dataset.launched = String(active);
@@ -675,7 +1021,7 @@ function renderAccounts(profiles) {
   });
 }
 
-async function launchProfile(name) {
+async function launchProfile(name, { quiet = false } = {}) {
   let profile = state.profiles.find((item) => item.name === name);
   if (!profile || launchRequest || state.launch?.state === 'pending') return;
   if (!state.nativePrompt) return toast('Restart the dashboard server to enable macOS sign-in.', 'bad');
@@ -692,10 +1038,11 @@ async function launchProfile(name) {
     await api({ op: 'launch', name, place: profile.place, ...(saved && { user: profile.user }) });
     state.epoch += 1;
     state.launch = launchRequest;
-    toast(saved ? `Starting ${name}. It appears here once it is running.`
+    if (!quiet) toast(saved ? `Starting ${name}. It appears here once it is running.`
       : `Preparing ${name}. Complete the private macOS prompt when it appears.`);
   } catch (error) {
     toast(`${name}: ${errorText(error)}`, 'bad');
+    noteStartFailure();
   } finally {
     launchRequest = null;
     render();
@@ -789,12 +1136,88 @@ function renderTiles() {
   });
 }
 
+const followerViews = new Map(); // id -> card elements
+
+function createFollower(id) {
+  const root = element('li', 'synced-card');
+  const shot = element('button', 'synced-shot');
+  shot.type = 'button';
+  const image = element('img');
+  image.alt = '';
+  const note = element('span');
+  shot.append(image, note, element('b'));
+  shot.addEventListener('click', () => { selectClient(id); });
+  const pick = element('label', 'synced-pick');
+  const check = element('input');
+  check.type = 'checkbox';
+  check.addEventListener('change', () => setSynced(id, check.checked));
+  const name = element('strong');
+  const status = element('small');
+  pick.append(check, name, status);
+  root.append(shot, pick);
+  return { root, shot, image, note, check, name, status };
+}
+
+function renderFollower(client) {
+  const view = followerViews.get(client.id);
+  if (!view) return;
+  const synced = isSynced(client.id);
+  const ready = canSync(client);
+  const frame = frames.get(client.id);
+  view.root.dataset.synced = String(synced);
+  if (frame && view.image.src !== frame.src) view.image.src = frame.src;
+  view.image.hidden = !frame;
+  view.note.hidden = Boolean(frame);
+  setText(view.note, client.demo ? 'Demo signal' : 'No picture yet');
+  setText(view.name, client.name);
+  view.name.title = client.name;
+  view.shot.setAttribute('aria-label', `Steer from ${client.name}`);
+  view.shot.title = `Steer from ${client.name}`;
+  view.check.checked = ready && !state.syncOff.has(client.id);
+  view.check.disabled = !ready || busy.has(client.id);
+  view.check.setAttribute('aria-label', `Sync ${client.name}`);
+  let text = 'Ready';
+  if (!ready) text = clientStatus(client).text;
+  else if (busy.has(client.id)) text = 'Switching…';
+  else if (synced) text = state.behind.has(client.id) ? 'Catching up' : 'Synced';
+  else if (state.syncOff.has(client.id)) text = 'Left out';
+  setText(view.status, text);
+}
+
+function renderSync() {
+  const others = state.clients.filter((client) => client.id !== state.selectedId);
+  const show = state.sync && others.length > 0;
+  const possible = state.clients.filter(canSync).length;
+  document.body.dataset.synced = String(show);
+  $('sync').checked = state.sync;
+  $('sync').disabled = state.taking || (!state.sync && (possible < 2 || busy.has(state.selectedId)));
+  $('sync-switch').title = possible < 2 ? 'Start a second account to use this.'
+    : 'Send your mouse and keys to every running account at once.';
+  $('sync-all').disabled = state.taking || busy.size > 0;
+  $('sync-all').hidden = state.view !== 'overview' || possible < 2;
+  setText($('sync-all-label'), `Control all ${possible} together`);
+  $('synced').hidden = !show;
+  const shown = show ? others : [];
+  const ids = new Set(shown.map((client) => client.id));
+  for (const [id, view] of [...followerViews]) if (!ids.has(id)) {
+    view.root.remove();
+    followerViews.delete(id);
+  }
+  shown.forEach((client, index) => {
+    if (!followerViews.has(client.id)) followerViews.set(client.id, createFollower(client.id));
+    const { root } = followerViews.get(client.id);
+    const current = $('synced-list').children[index];
+    if (current !== root) $('synced-list').insertBefore(root, current || null);
+    renderFollower(client);
+  });
+}
+
 function renderTile(client) {
   const view = tileViews.get(client.id);
   if (!view) return;
   const rendering = isRendering(client);
   const isSelected = client.id === state.selectedId && state.view === 'focus';
-  const controlled = Boolean(state.control) && state.control.id === client.id;
+  const controlled = Boolean(state.control) && state.control.ids.includes(client.id);
   const frame = frames.get(client.id);
   const failure = frameErrors.get(client.id);
 
@@ -824,8 +1247,8 @@ function renderTile(client) {
   view.name.title = client.name;
   view.edit.hidden = !profileFor(client);
   view.edit.setAttribute('aria-label', `Edit ${client.name}`);
-  setText(view.status, controlled ? 'You have control' : formatState(client.state));
-  view.status.dataset.tone = controlled ? 'wait' : stateTone(client.state);
+  setText(view.status, controlled ? (isSynced(client.id) ? 'Synced' : 'You have control') : clientStatus(client).text);
+  view.status.dataset.tone = controlled ? 'wait' : clientStatus(client).tone;
   const mode = rendering ? 'Render' : 'Minimal';
   const seen = frame && (!rendering || failure) ? `, frame ${formatTime(frame.at)}` : '';
   setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${client.parked ? ', parked' : ''}${seen}` : 'Waiting for status');
@@ -877,8 +1300,9 @@ function renderInput() {
   stage.dataset.control = state.control ? (live ? 'live' : 'paused') : 'off';
   const status = $('input-status');
   status.dataset.live = String(live);
+  const many = state.control ? state.control.ids.length : 0;
   let text = 'View only';
-  if (live) text = state.lastInput || 'Mouse · WASD · Space · Esc to release';
+  if (live) text = state.lastInput || `${many > 1 ? `Controlling ${many} accounts · ` : ''}Mouse · WASD · Space · Esc to release`;
   else if (state.control) text = 'Paused · Click preview to resume';
   setText(status, text);
   for (const button of $('keypad').children) {
@@ -901,11 +1325,16 @@ function renderPanels(client) {
   $('focus-preview-icon').setAttribute('href', isRendering(client) ? '#i-eye-off' : '#i-eye');
   setText($('focus-name'), client.name);
   $('focus-demo').hidden = !client.demo;
-  setText($('focus-state'), formatState(client.state));
-  $('focus-state').dataset.tone = stateTone(client.state);
-  setText($('control-label'), state.control ? 'Release control' : 'Take control');
+  const status = clientStatus(client);
+  setText($('focus-state'), status.text);
+  $('focus-state').dataset.tone = status.tone;
+  $('focus-rejoin').hidden = !canRejoin(client);
+  $('focus-rejoin').disabled = working;
+  const group = state.control ? state.control.ids.length : 1 + syncTargets().length;
+  const everyone = group === state.clients.filter(canSync).length ? 'all ' : '';
+  setText($('control-label'), state.taking ? 'Getting ready…' : group > 1 ? `${state.control ? 'Release' : 'Control'} ${everyone}${group}` : state.control ? 'Release control' : 'Take control');
   $('control').dataset.active = String(Boolean(state.control));
-  $('control').disabled = working;
+  $('control').disabled = working || state.taking;
   $('preset-saver').setAttribute('aria-pressed', String(matches(client, SAVER)));
   $('preset-manual').setAttribute('aria-pressed', String(matches(client, MANUAL)));
   $('preset-saver').disabled = working;
@@ -925,7 +1354,7 @@ function renderPanels(client) {
   $('shutdown').disabled = working;
 }
 
-/* ---------- Manual input: ordered queue, always addressed to state.control.id ---------- */
+/* ---------- Manual input: ordered queue, always addressed to state.control.ids ---------- */
 
 const heldKeys = new Set();
 let mouseHeld = false;
@@ -940,22 +1369,36 @@ function sendInput(body, label) {
   if (!state.control) return;
   // Slow captures can stall the worker. Only the latest consecutive move matters.
   const tail = inputQueue.at(-1);
-  if (body.action === 'move' && tail?.body.action === 'move' && tail.body.id === state.control.id) {
+  if (body.action === 'move' && tail?.body.action === 'move' && tail.body.ids === state.control.ids) {
     inputQueue.pop();
   }
-  inputQueue.push({ body: { ...body, id: state.control.id }, label });
+  inputQueue.push({ body: { ...body, ids: state.control.ids }, label });
   drainInput();
 }
 
-async function drainInput() {
-  if (sending) return;
+let drained = Promise.resolve();
+
+/** Wait for input on its way out, but not for a client that has stopped answering. */
+const inputsSent = () => Promise.race([drained, new Promise((resolve) => setTimeout(resolve, 1000))]);
+
+function drainInput() {
+  if (!sending) drained = sendQueued();
+}
+
+async function sendQueued() {
   sending = true;
   while (inputQueue.length) {
     const { body, label } = inputQueue.shift();
     try {
-      await api(body);
-      if (label && state.control && state.control.id === body.id) {
-        state.lastInput = `${label} sent. Esc releases.`;
+      const { failed, behind } = await api(body);
+      if (state.control?.ids !== body.ids) continue;
+      noteBehind(behind);
+      if (failed.length && body.action !== 'move') {
+        toast(`Input did not reach ${failed.map((id) => findClient(id)?.name || 'a closed client').join(', ')}`, 'bad');
+      }
+      if (label) {
+        const reached = body.ids.length - failed.length;
+        state.lastInput = `${label} sent${body.ids.length > 1 ? ` to ${reached} accounts` : ''}. Esc releases.`;
         renderInput();
       }
     } catch (error) {
@@ -963,6 +1406,12 @@ async function drainInput() {
     }
   }
   sending = false;
+}
+
+function noteBehind(ids) {
+  if (ids.length === state.behind.size && ids.every((id) => state.behind.has(id))) return;
+  state.behind = new Set(ids);
+  for (const id of followerViews.keys()) if (findClient(id)) renderFollower(findClient(id));
 }
 
 const mouseBody = (action, button = 0, wheel = 0) => ({
@@ -991,7 +1440,7 @@ function cancelMove() {
 function releaseMouse() {
   if (!mouseHeld) return;
   mouseHeld = false;
-  $('cursor').dataset.down = 'false';
+  $('cursor').dataset.down = $('synced-list').dataset.down = 'false';
   sendInput(mouseBody('button-up', 1), `Click ${pointer.x}, ${pointer.y}`);
 }
 
@@ -1010,16 +1459,19 @@ function forgetInputs() {
 
 // Leaving the page: bypass the queue, because it will not get to run.
 function releaseOnExit() {
-  if (!state.control) return;
-  const { id } = state.control;
+  const { ids } = state.control || { ids: [] };
+  // Clients that are still waking up, or waiting to go back to Saver, count too.
+  const resting = [...new Set([...ids, ...waking.keys(), ...[...queued].filter(([, next]) => matches(next.settings, SAVER)).map(([id]) => id)])];
+  if (!resting.length) return;
+  turn += 1;
   cancelMove();
   const pending = inputQueue.map((item) => item.body)
     .filter((body) => body.down === false || body.action === 'button-up');
-  const held = [...heldKeys].map((key) => ({ ...keyBody(key, false), id }));
-  const mouse = mouseHeld ? [{ ...mouseBody('button-up', 1), id }] : [];
+  const held = [...heldKeys].map((key) => ({ ...keyBody(key, false), ids }));
+  const mouse = mouseHeld ? [{ ...mouseBody('button-up', 1), ids }] : [];
   forgetInputs();
-  api({ op: 'tune', id, ...SAVER }, { keepalive: true }).catch(() => {});
-  for (const body of [...pending, ...held, ...mouse]) api(body, { keepalive: true }).catch(() => {});
+  for (const body of [...pending, ...(ids.length ? [...held, ...mouse] : [])]) api(body, { keepalive: true }).catch(() => {});
+  api({ op: 'tune', ids: resting, ...SAVER }, { keepalive: true }).catch(() => {});
   state.control = null;
 }
 
@@ -1034,6 +1486,9 @@ function trackPointer(event) {
   cursor.hidden = false;
   cursor.style.left = `${(pointer.x / VIEWPORT.width) * 100}%`;
   cursor.style.top = `${(pointer.y / VIEWPORT.height) * 100}%`;
+  $('synced-list').dataset.pointer = 'true';
+  $('synced-list').style.setProperty('--pointer-x', cursor.style.left);
+  $('synced-list').style.setProperty('--pointer-y', cursor.style.top);
   cursor.dataset.flipX = String(pointer.x > VIEWPORT.width * 0.8);
   cursor.dataset.flipY = String(pointer.y > VIEWPORT.height * 0.85);
   setText($('cursor-text'), `${pointer.x}, ${pointer.y}`);
@@ -1064,7 +1519,7 @@ stage.addEventListener('pointerdown', (event) => {
   trackPointer(event);
   cancelMove();
   mouseHeld = true;
-  $('cursor').dataset.down = 'true';
+  $('cursor').dataset.down = $('synced-list').dataset.down = 'true';
   sendInput(mouseBody('button-down', 1), `Press ${pointer.x}, ${pointer.y}`);
 });
 stage.addEventListener('pointermove', (event) => {
@@ -1080,7 +1535,11 @@ stage.addEventListener('pointerup', (event) => {
 });
 stage.addEventListener('pointercancel', releaseMouse);
 stage.addEventListener('lostpointercapture', releaseMouse);
-stage.addEventListener('pointerleave', () => { if (!mouseHeld) $('cursor').hidden = true; });
+stage.addEventListener('pointerleave', () => {
+  if (mouseHeld) return;
+  $('cursor').hidden = true;
+  $('synced-list').dataset.pointer = 'false';
+});
 stage.addEventListener('contextmenu', (event) => { if (state.control) event.preventDefault(); });
 stage.addEventListener('wheel', (event) => {
   if (!inputLive()) return;
@@ -1129,10 +1588,23 @@ for (const button of $('keypad').children) {
 
 /* ---------- Controls ---------- */
 
-$('control').addEventListener('click', () => {
+function toggleControl() {
   const client = selected();
   if (state.control) stopControl();
   else if (client) takeControl(isRendering(client) && client.fps >= 15 ? { mode: client.mode, fps: client.fps } : MANUAL);
+}
+$('control').addEventListener('click', toggleControl);
+$('start-all').addEventListener('click', startAll);
+$('shutdown-all').addEventListener('click', shutdownAll);
+$('sync').addEventListener('change', () => setSync($('sync').checked));
+$('sync-all').addEventListener('click', () => {
+  if (!canSync(selected())) {
+    state.selectedId = state.clients.find(canSync).id;
+    state.draftDirty = false;
+  }
+  state.syncOff = new Set(); // The button says all, so nobody is left out.
+  setView('focus');
+  setSync(true);
 });
 $('preset-saver').addEventListener('click', () => applySettings(state.selectedId, SAVER));
 $('preset-manual').addEventListener('click', () => takeControl(MANUAL));
@@ -1140,6 +1612,22 @@ $('saver-all').addEventListener('click', saverAll);
 $('focus-preview').addEventListener('click', () => {
   const client = selected();
   if (client && !state.control) applySettings(client.id, isRendering(client) ? SAVER : PREVIEW);
+});
+$('focus-rejoin').addEventListener('click', async () => {
+  const client = selected();
+  if (!client || busy.has(client.id)) return;
+  busy.add(client.id);
+  render();
+  try {
+    await api({ op: 'rejoin', id: client.id });
+    patchClient(client.id, { rejoin: { phase: 'waiting', wait_s: 0 } });
+  } catch (error) {
+    toast(`${client.name}: ${errorText(error)}`, 'bad');
+  } finally {
+    busy.delete(client.id);
+    runQueued([client.id]);
+    render();
+  }
 });
 $('focus-edit').addEventListener('click', () => {
   const profile = selected() && profileFor(selected());
@@ -1179,6 +1667,7 @@ document.addEventListener('visibilitychange', () => {
     renderInput();
     return;
   }
+  wakeSyncLoop();
   refreshList();
   wakeFocusLoop();
   tileStep();

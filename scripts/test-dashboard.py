@@ -54,10 +54,23 @@ for action in ['move', 'button-down', 'button-up', 'wheel']:
     result = call('send_mouse', id=cid, action=action, x=640, y=360,
                   button=int(action.startswith('button')), wheel=int(action == 'wheel'))
     assert result.get('ok'), (action, result)
+together = [c['id'] for c in workers]
+everyone = {'ok': True, 'failed': [], 'behind': []}
+assert call('tune', ids=together, mode='cpu-render', fps=5) == everyone
+assert all((c['mode'], c['fps']) == ('cpu-render', 5) for c in clients())
+for action in ['move', 'button-down', 'button-up']:
+    result = call('send_mouse', ids=together, action=action, x=100, y=200,
+                  button=int(action.startswith('button')), wheel=0)
+    assert result['failed'] == [], (action, result)
+for down in [True, False]:
+    assert call('send_key', ids=together, evdev_code=17, down=down)['failed'] == []
+call('shutdown', 400, ids=together)
+assert call('tune', ids=together, mode='minimal', fps=1) == everyone
+assert call('tune', id=cid, mode='cpu-render', fps=17)['ok']
 assert call('shutdown', id=workers[-1]['id'])['ok']
 for _ in range(20):
     time.sleep(.2)
     if len(clients()) == 9:
         break
 assert len(clients()) == 9 and call('frame', id=cid).startswith(b'\x89PNG')
-print('Ten demo clients passed isolation, tuning, previews, input, shutdown and origin checks.')
+print('Ten demo clients passed isolation, tuning, previews, input, synced input, shutdown and origin checks.')

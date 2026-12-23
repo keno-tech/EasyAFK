@@ -357,20 +357,24 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     install_signal_handlers();
     let deadline = (!duration.is_zero()).then(|| std::time::Instant::now() + duration);
     let mut focus_reported: Option<bool> = None;
+    let mut awake = super::stay_awake::StayAwake::new(std::time::Instant::now());
 
     while deadline.map_or(true, |d| std::time::Instant::now() < d) {
         if SIGNALLED.load(Ordering::Relaxed) || QUIT_REQUESTED.load(Ordering::Acquire) {
             break;
         }
-        if let Some(handle) = game_activity_handle {
+        let inputs = if let Some(handle) = game_activity_handle {
             let focused = super::backend_focused().unwrap_or(true);
             if focus_reported != Some(focused) {
                 let _ = tonic_linker_sys::game_activity::window_focus(handle, focused);
                 focus_reported = Some(focused);
             }
-            super::pump_input_events(handle);
+            super::pump_input_events(handle)
         } else {
-            let _ = super::display::drain_ipc_input(0);
+            super::display::drain_ipc_input(0)
+        };
+        if awake.due(inputs > 0, std::time::Instant::now()) {
+            super::display::nudge_pointer(game_activity_handle.unwrap_or(0), &mut awake);
         }
         // Frame pacing (`--fps`) is applied in native `eglSwapBuffers` on the
         // render thread, never as a sleep in this pump. This thread also

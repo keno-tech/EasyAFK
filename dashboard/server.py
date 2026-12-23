@@ -1,6 +1,6 @@
 """Loopback-only UI for explicitly attached local EasyAFK sessions."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -14,6 +14,8 @@ import time
 import sys
 
 import budget
+import lane
+import supervisor
 import watch
 import profile_lock
 import saved_accounts
@@ -26,12 +28,28 @@ LABEL = "tonic.dashboard"
 # and before reporting the connection as lost. Roblox tolerates short gaps.
 RESCUE_AFTER = 10
 LOST_AFTER = 30
+# Synced controls. The first client is the one on screen. Once it has an input, the
+# others get this long before the next input is accepted. Slower ones catch up alone.
+MAX_SYNC = 50
+SYNC_WAIT = 0.05
+TUNE_WAIT = 10  # Under the browser's own limit, so it always learns which clients changed.
+SETTLE_WAIT = 3
+STOP_GRACE = 20  # Seconds for a client to leave its game before Docker stops it.
+INPUTS = ("send_key", "send_mouse")
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript")}
 
 
 def docker(*args, timeout=10):
     return subprocess.check_output(["docker", *args], timeout=timeout, text=True).strip()
+
+
+def force_stop(cid):
+    """Sessions have no time limit, so a client that hangs while closing would stay forever."""
+    try:
+        docker("stop", "-t", "3", cid, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass  # Normal: it already closed and its container is gone.
 
 
 def number(v, lo, hi):
@@ -112,13 +130,18 @@ class Worker:
         self.id, self.name, self.demo = cid, name, demo
         self.meter = watch.Meter(endpoint, cid)
         self.budget_lock = threading.Lock()
+        self.tune_lock = threading.Lock()
         self.cancel = threading.Event()
         self.parking = None
         self.control, self.frames = Bridge(cid), Bridge(cid)
+        self.lane = lane.Lane(self.call)
         self.last = {}
+        self.meter_lock = threading.Lock()
+        self.seen = (float("-inf"), {})
 
     def close(self):
         self.cancel.set()
+        self.lane.close()
         for bridge in (self.control, self.frames):
             with bridge.lock:
                 bridge.close()
@@ -140,6 +163,12 @@ class Worker:
                 budget.park(self.id, self.last.get("swap_free_kib"), cancel.is_set)
 
     def tune(self, cmd):
+        with self.tune_lock:
+            if cmd["mode"] == "minimal":
+                self.lane.settle(SETTLE_WAIT)
+            return self.apply(cmd)
+
+    def apply(self, cmd):
         if self.demo:
             return self.call(cmd)
         self.restore()
@@ -147,18 +176,48 @@ class Worker:
         if result.get("ok") and self.last:
             self.last = dict(self.last, mode=cmd["mode"], fps=cmd["fps"])
         if cmd["mode"] == "minimal" and result.get("ok") and self.last.get("state") == "in_game":
-            self.cancel = threading.Event()
-            self.parking = threading.Thread(target=self.park, args=(self.cancel,), daemon=True)
-            self.parking.start()
+            self.start_parking()
         return result
+
+    def start_parking(self):
+        self.cancel.set()  # An older squeeze must not outlive its only way to be stopped.
+        self.cancel = threading.Event()
+        self.parking = threading.Thread(target=self.park, args=(self.cancel,), daemon=True)
+        self.parking.start()
+
+    def repark(self):
+        """Shrink a client again after a rejoin, unless somebody is using it."""
+        with self.tune_lock:
+            if self.last.get("mode") == "minimal" and self.last.get("state") == "in_game":
+                self.start_parking()
+
+    def why(self):
+        """What ended the last game, or None if the client cannot say."""
+        result = self.call({"op": "why"})
+        return None if "error" in result else result
+
+    def join(self, place):
+        self.restore()  # Loading a game on a parked budget would time out.
+        return self.call({"op": "launch", "place_id": place})
 
     def shown(self, data):
         if data.get("state") == "in_game" and data.get("quiet_s", 0) >= LOST_AFTER:
             data = dict(data, state="connection_lost")
         return dict(data, id=self.id, name=self.name, demo=self.demo)
 
+    def recent(self, age):
+        """The last status if it is fresh enough, so an open page does not double the work."""
+        at, data = self.seen
+        return data if time.monotonic() - at < age else self.status()
+
     def status(self):
-        outside = {} if self.demo else self.meter.sample()
+        data = self.measure()
+        self.seen = (time.monotonic(), data)
+        return data
+
+    def measure(self):
+        with self.meter_lock:
+            outside = {} if self.demo else self.meter.sample()
         if outside.get("parked"):
             if outside["quiet_s"] >= RESCUE_AFTER:
                 self.restore()
@@ -255,6 +314,11 @@ class Fleet:
         self.scan_pool = ThreadPoolExecutor(max_workers=1)
         self.scan = None
         self.last_scan = 0.0
+        self.supervisor = supervisor.Supervisor(self.snapshot)
+
+    def listed(self, worker):
+        client, plan = worker.status(), self.supervisor.summary(worker.id)
+        return dict(client, rejoin=plan) if plan else client
 
     def snapshot(self):
         # Refresh container membership asynchronously while the UI is active.
@@ -299,6 +363,38 @@ class Fleet:
         for cid in old.keys() - active.keys():
             old[cid].close()
         return list(active.values())
+
+    def together(self, cmd, body):
+        """Send one input or setting to several clients at the same moment."""
+        ids = body["ids"]
+        if (cmd["op"] not in (*INPUTS, "set_tuning") or "id" in body or not isinstance(ids, list)
+                or not 0 < len(ids) <= MAX_SYNC or len(set(map(str, ids))) != len(ids)
+                or not all(isinstance(cid, str) and re.fullmatch("[0-9a-f]{64}", cid) for cid in ids)):
+            raise ValueError
+        with self.lock:
+            workers = {cid: self.workers[cid] for cid in ids if cid in self.workers}
+        if cmd["op"] == "set_tuning":
+            pending = {cid: self.pool.submit(worker.tune, cmd) for cid, worker in workers.items()}
+            wait(pending.values(), timeout=TUNE_WAIT)
+        else:
+            pending = {cid: worker.lane.push(cmd) for cid, worker in workers.items()}
+            if ids[0] in pending:
+                wait([pending[ids[0]]])
+            wait(pending.values(), timeout=SYNC_WAIT)
+        behind = [cid for cid in pending if not pending[cid].done()]
+        failed = [cid for cid in ids if cid not in pending
+                  or cid not in behind and (pending[cid].exception() or "error" in pending[cid].result())]
+        if cmd["op"] == "set_tuning":  # Unfinished means the outcome is unknown.
+            failed, behind = failed + behind, []
+        return {"ok": True, "failed": failed, "behind": behind}
+
+    def rejoin(self, body):
+        with self.lock:
+            worker = self.workers.get(body.get("id"))
+        if worker is None or worker.demo:
+            return {"error": "Select a connected client."}
+        return self.supervisor.request(worker, worker.recent(supervisor.EVERY))
+
     def handle(self, body):
         can_launch = sys.platform == "darwin" and not self.demos
         if body.get("op") == "launch" and can_launch:
@@ -308,14 +404,18 @@ class Fleet:
         if body.get("op") == "forget" and can_launch:
             return self.saved.forget(body)
         if body.get("op") == "list":
-            clients = list(self.pool.map(Worker.status, self.snapshot()))
+            clients = list(self.pool.map(self.listed, self.snapshot()))
             result = {"canLaunch": can_launch, "clients": clients, "launch": self.launches.status(clients),
                       "nativePrompt": can_launch, "canSignIn": bool(can_launch and saved_accounts.helper())}
             if result["canSignIn"]:
                 result.update(signin=self.saved.status(), accounts=self.saved.accounts(),
                               accountsProblem=self.saved.problem)
             return result
+        if body.get("op") == "rejoin":
+            return self.rejoin(body)
         cmd = command(body)
+        if "ids" in body:
+            return self.together(cmd, body)
         with self.lock:
             worker = self.workers.get(body.get("id"))
         if worker is None:
@@ -324,8 +424,13 @@ class Fleet:
             return worker.tune(cmd)
         if cmd["op"] == "shutdown" and not worker.demo:
             worker.restore()  # A throttled client cannot leave the game in time.
+        if cmd["op"] in INPUTS:
+            return worker.lane.push(cmd).result()
         result = worker.call(cmd)
         if cmd["op"] == "shutdown" and result.get("ok"):
+            timer = threading.Timer(STOP_GRACE, force_stop, [worker.id])
+            timer.daemon = True
+            timer.start()
             with self.lock:
                 self.last_scan = 0
         return result
@@ -411,12 +516,14 @@ def main():
     try:
         for index in range(args.demo):
             demos.append(demo_worker(index))
+        server.fleet.supervisor.start()
         print("Dashboard ready at http://" + server.host, flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        server.fleet.supervisor.close()
         server.fleet.scan_pool.shutdown()
         server.fleet.pool.shutdown()
         for worker in server.fleet.workers.values():

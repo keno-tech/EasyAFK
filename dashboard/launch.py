@@ -126,10 +126,10 @@ mkdir -p "$files/appData" /var/tmp/ota /var/tmp/patches
 ln -s /var/tmp/ota "$files/ota_rbxm_decompressed_cache"
 ln -s /var/tmp/patches "$files/appData/OTAPatchBackups"
 lib=(/shared/install/lib/*/libroblox.so)
-exec timeout -k 5 3645 /shared/runtime --apk /shared/install/base.apk \
+exec /shared/runtime --apk /shared/install/base.apk \
  --lib-dir "${lib[0]%/*}" --profile test --cookie-stdin --graphics-mode cpu-render \
  --fps 5 --llvmpipe-threads 1 --malloc-arena-max 2 \
- --join-url "roblox://experiences/start?placeId=$1" --run 3600 >run.log 2>&1
+ --join-url "roblox://experiences/start?placeId=$1" --run 0 >run.log 2>&1
 """
 
 # Never return engine output or profile contents to the terminal.
@@ -244,7 +244,7 @@ def park(name):
         elif swap < budget.SWAP_NEEDED_KIB:
             print("Parked with a CPU limit only. Run scripts/host-swap to save memory too.", flush=True)
         else:
-            print(f"Parked at {budget.PARK_STEPS[-1]} of RAM. Manual restores it.", flush=True)
+            print(f"Parked at about {budget.PARK_MIB} MiB of RAM. Manual restores it.", flush=True)
     except (sp.SubprocessError, OSError, ValueError):
         print("Could not read this client's status. It keeps its full budget.", flush=True)
 
@@ -301,7 +301,7 @@ def launch(image, state, place, *, dialog=False, account=None):
                    stdout=sp.DEVNULL, stderr=sp.DEVNULL)
             park(name)
         if proc.wait():
-            raise SystemExit("Client exited. Check available resources and the session time limit.")
+            raise SystemExit("Client exited. Check available resources.")
     finally:
         if proc is not None and proc.poll() is None:
             budget.restore(name)  # A throttled client cannot exit in time.

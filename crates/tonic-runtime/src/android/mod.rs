@@ -21,6 +21,7 @@ pub mod display;
 pub mod image_reader;
 pub mod input;
 pub mod looper;
+pub mod stay_awake;
 pub mod system;
 
 use std::ffi::c_int;
@@ -87,8 +88,8 @@ pub fn backend_visible() -> Option<bool> {
     Some(true)
 }
 
-pub fn pump_input_events(handle: i64) {
-    display::pump_input_events(handle);
+pub fn pump_input_events(handle: i64) -> usize {
+    display::pump_input_events(handle)
 }
 
 pub fn pump_window_only() {}

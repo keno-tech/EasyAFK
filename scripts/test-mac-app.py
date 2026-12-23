@@ -19,6 +19,12 @@ esac
 """
 COLIMA = """#!/bin/bash
 echo "$*" >> "$FAKE/colima-calls"
+if [[ $1 == ssh ]]; then
+  cat > "$FAKE/swap-script"
+  [[ ! -f "$FAKE/swap-hangs" ]] || exec sleep 60
+  [[ ! -f "$FAKE/swap-broken" ]] || { echo "Only 3 GiB of disk free." >&2; exit 1; }
+  exit 0
+fi
 [[ ! -f "$FAKE/vm-broken" ]] || exit 1
 touch "$FAKE/vm-up"
 """
@@ -43,7 +49,8 @@ class StartTests(unittest.TestCase):
         # A space in the path catches missing quotes.
         self.fake = Path(folder.name) / "fake files"
         for name, text in (("bin/docker", DOCKER), ("bin/colima", COLIMA),
-                           ("repo/scripts/dashboard", DASHBOARD)):
+                           ("repo/scripts/dashboard", DASHBOARD),
+                           ("repo/scripts/host-swap", "# the swap script\n")):
             path = self.fake / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -71,7 +78,7 @@ class StartTests(unittest.TestCase):
         # Finder gives apps a minimal PATH, so this test does too.
         env = dict(HOME=str(self.fake), PATH="/usr/bin:/bin:/usr/sbin:/sbin", FAKE=str(self.fake),
                    EASYAFK_BIN=str(self.fake / "bin"), EASYAFK_PORT=str(self.port),
-                   EASYAFK_PROBE_SECONDS="2",
+                   EASYAFK_PROBE_SECONDS="2", EASYAFK_SWAP_SECONDS="2",
                    DOCKER_HOST="tcp://192.0.2.1:2375")
         return subprocess.run([str(START), step, str(self.fake / "repo")], env=env,
                               capture_output=True, text=True, timeout=60)
@@ -79,7 +86,25 @@ class StartTests(unittest.TestCase):
     def test_vm_starts_only_when_stopped(self):
         self.assertEqual(self.start("vm").returncode, 0)
         self.assertEqual(self.start("vm").returncode, 0)
-        self.assertEqual((self.fake / "colima-calls").read_text(), "start rattle\n")
+        calls = (self.fake / "colima-calls").read_text().splitlines()
+        self.assertEqual([call for call in calls if call.startswith("start")], ["start rattle"])
+
+    def test_swap_is_turned_on_every_time(self):
+        for _ in range(2):  # A VM restart turns it off, whoever restarted it.
+            result = self.start("vm")
+            self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        calls = (self.fake / "colima-calls").read_text().splitlines()
+        self.assertEqual(calls[1:], ["ssh -p rattle -- sudo bash -s on auto"] * 2)
+        self.assertEqual((self.fake / "swap-script").read_text(), "# the swap script\n")
+
+    def test_swap_failure_warns_but_does_not_block(self):
+        for problem in ("swap-broken", "swap-hangs"):
+            (self.fake / problem).touch()
+            result = self.start("vm")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("more memory", result.stdout)
+            (self.fake / problem).unlink()
+        self.assertIn("Only 3 GiB", (self.fake / "Library/Logs/EasyAFK.log").read_text())
 
     def test_vm_failure_is_readable(self):
         (self.fake / "vm-broken").touch()

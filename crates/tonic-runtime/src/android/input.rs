@@ -2947,7 +2947,7 @@ fn mouse_last_position() -> Option<(f32, f32)> {
 /// who clicked Play and then moved off the window still has a mouse.
 static POINTER_SEEN_AT: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
 
-fn pointer_seen_at() -> Option<(f32, f32)> {
+pub(super) fn pointer_seen_at() -> Option<(f32, f32)> {
     let position = POINTER_SEEN_AT.load(Ordering::Acquire);
     (position != NO_MOUSE_POSITION).then(|| unpack_mouse_position(position))
 }

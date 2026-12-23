@@ -27,6 +27,7 @@
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.500L16.500 4 20 7.500 8.500 19zM14 6.500 17.500 10"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4.500L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.500L4 15M4 20v-5h5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
     <symbol id="test-pattern" viewBox="0 0 1280 720" preserveAspectRatio="none">
       <g fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2">
@@ -74,7 +75,9 @@
               <p id="focus-game" class="muted"></p>
             </div>
             <div class="focus-actions">
+              <label id="sync-switch" class="button switch"><input type="checkbox" role="switch" id="sync"><i aria-hidden="true"></i>Sync controls</label>
               <button type="button" id="focus-edit" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit account</button>
+              <button type="button" id="focus-rejoin" class="button" hidden>Rejoin game</button>
               <button type="button" id="focus-preview" class="button"><svg class="icon" aria-hidden="true"><use id="focus-preview-icon" href="#i-eye"/></svg><span id="focus-preview-label">Show preview</span></button>
               <button type="button" id="control" class="button primary"><svg class="icon" aria-hidden="true"><use href="#i-pointer"/></svg><span id="control-label">Take control</span></button>
             </div>
@@ -95,6 +98,10 @@
             <p id="input-status" class="input-status" role="status"></p>
             <p id="frame-status" class="muted"></p>
           </div>
+          <section id="synced" class="synced" aria-labelledby="synced-title" hidden>
+            <div class="synced-head"><h3 id="synced-title">Following along</h3><p id="synced-hint" class="muted">Untick an account to leave it out. Click a picture to steer from it.</p></div>
+            <ul id="synced-list" class="synced-list"></ul>
+          </section>
           <dl class="facts">
             <div><dt>Place</dt><dd id="fact-place">–</dd></div>
             <div><dt>Uptime</dt><dd id="fact-uptime">–</dd></div>
@@ -162,14 +169,21 @@
       <div class="roster">
         <div id="roster-loading" class="skeletons" role="status" aria-label="Loading accounts"><i></i><i></i><i></i><i></i><i></i></div>
         <section id="running-section" aria-labelledby="running-title" hidden>
-          <div class="section-head"><h3 id="running-title">Running</h3></div>
+          <div class="section-head"><h3 id="running-title">Running</h3>
+            <div class="section-actions">
+              <button type="button" id="sync-all" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg><span id="sync-all-label"></span></button>
+              <button type="button" id="shutdown-all" class="button danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span id="shutdown-all-label"></span></button>
+            </div></div>
           <ul id="tiles" class="tiles"></ul>
         </section>
         <section id="saved-section" aria-labelledby="saved-title" hidden>
           <div class="section-head"><h3 id="saved-title">Saved accounts</h3>
-            <label class="sort">Sort by
-              <select id="sort"><option value="name">Name</option><option value="game">Game</option><option value="recent">Last saved</option></select>
-            </label>
+            <div class="section-actions">
+              <label class="sort">Sort by
+                <select id="sort"><option value="name">Name</option><option value="game">Game</option><option value="recent">Last saved</option></select>
+              </label>
+              <button type="button" id="start-all" class="button primary" hidden><svg class="icon" aria-hidden="true"><use id="start-all-icon" href="#i-play"/></svg><span id="start-all-label"></span></button>
+            </div>
           </div>
           <div class="account-columns">
             <label class="pick"><input type="checkbox" id="pick-all" aria-label="Select all listed accounts"><span class="pick-all-text" aria-hidden="true">Select all</span></label>

@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
 import bridge
@@ -25,14 +25,31 @@ def value(call, flag):
 
 class BudgetTests(unittest.TestCase):
     def test_park_squeezes_memory_before_limiting_cpu(self):
-        with patch.object(budget.sp, 'run') as run:
+        order = []
+        with patch.object(budget.sp, 'run', side_effect=lambda cmd, **_: order.append(cmd)), \
+                patch.object(budget, 'squeeze', side_effect=lambda *_: order.append('squeeze')):
             self.assertTrue(budget.park('c', 8 * GIB))
-        self.assertEqual([value(c, '--memory') for c in run.call_args_list],
-                         [*budget.PARK_STEPS, budget.PARK_STEPS[-1]])
         # The client needs full speed to keep its connection alive while pages move out.
-        self.assertEqual([value(c, '--cpu-quota') for c in run.call_args_list[:-1]],
-                         ['-1'] * len(budget.PARK_STEPS))
-        self.assertEqual(value(run.call_args, '--cpu-quota'), str(budget.PARK_QUOTA))
+        self.assertEqual([order[0][order[0].index('--cpu-quota') + 1], order[1]], ['-1', 'squeeze'])
+        self.assertEqual(order[2][order[2].index('--cpu-quota') + 1], str(budget.PARK_QUOTA))
+
+    def test_no_memory_cap_is_ever_lowered(self):
+        # Linux kills a client that cannot get under a lower cap in time, even with swap free.
+        with patch.object(budget.sp, 'run') as run, patch.object(budget, 'squeeze'):
+            budget.park('c', 8 * GIB)
+            budget.park('c', 0)
+            budget.restore('c')
+        caps = [value(c, '--memory') for c in run.call_args_list if '--memory' in c.args[0]]
+        self.assertEqual(set(caps), {budget.FULL_MEMORY})
+
+    def test_a_cancelled_squeeze_stops_and_leaves_the_full_budget(self):
+        helper = MagicMock()
+        helper.poll.return_value = None
+        with patch.object(budget.sp, 'run') as run, patch.object(budget.sp, 'check_output', return_value='c' * 64), \
+                patch.object(budget.sp, 'Popen', return_value=helper):
+            self.assertFalse(budget.park('c', 8 * GIB, lambda: True))
+        helper.terminate.assert_called_once()
+        self.assertEqual([value(c, '--cpu-quota') for c in run.call_args_list], ['-1'])
 
     def test_park_without_swap_never_lowers_memory(self):
         for free in (0, None, budget.SWAP_NEEDED_KIB - 1):
@@ -44,7 +61,8 @@ class BudgetTests(unittest.TestCase):
 
     def test_failed_park_restores_the_full_budget(self):
         error = subprocess.CalledProcessError(1, 'docker')
-        with patch.object(budget.sp, 'run', side_effect=[None, error, None]) as run:
+        with patch.object(budget.sp, 'run', side_effect=[None, error, None]) as run, \
+                patch.object(budget, 'squeeze'):
             self.assertFalse(budget.park('c', 8 * GIB))
         self.assertEqual(value(run.call_args, '--memory'), budget.FULL_MEMORY)
         self.assertEqual(value(run.call_args, '--cpu-quota'), '-1')

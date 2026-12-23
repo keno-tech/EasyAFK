@@ -152,8 +152,8 @@ A changed build, failed integrity check or age of 24 hours triggers a fresh
 install. Use `python3 dashboard/launch.py --prepare` to warm the cache without
 signing in or `--refresh` to replace it. A running client keeps its current build.
 
-Each launch starts one isolated client for up to an hour. Dashboard starts
-run in the background. Stop them with **Shut down**. For manual command-line
+Each launch starts one isolated client that runs until you stop it. Dashboard
+starts run in the background. Stop them with **Shut down**. For manual command-line
 starts, keep the terminal open and use Ctrl-C to stop the client. Closing the page or stopping
 the dashboard leaves the clients running. The launcher serializes starts on
 this host through entry into the game and an extra ten seconds. It checks for
@@ -169,16 +169,42 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   click and wheel. Esc, releasing control, changing clients or hiding the
   tab returns a controlled client to Saver. Custom targets range from 1 to
   60 FPS. The last preview stays visible with a timestamp in Saver.
+- **Start all** in the overview starts every signed-in saved account, one after
+  another. Keep the page open until it finishes. The button becomes **Stop
+  starting** meanwhile. One failed account is skipped. Two in a row stop the
+  rest, since that usually means memory is full. **Shut down all** asks first.
+- **Sync controls** sends your mouse and keys to every running client at once.
+  Turn it on beside **Take control**, or use **Control all together** in the
+  overview. The others appear below the main view. Untick one to leave it out,
+  or click its picture to steer from it. Esc returns them all to Saver.
+  Clients get the same screen position and keys at nearly the same moment. A
+  slow one shows **Catching up** and applies its input in order. Characters
+  only stay together if they start in the same spot with the same camera.
+  The client in the main view runs at 15 FPS. The others run at 15 in groups
+  of up to four, 8 in groups of up to eight and 5 beyond that.
 - Manual previews request up to 30 snapshots per second, bounded by the
   target and capture time. Input uses a separate connection. The backing
   surface remains allocated for live switching.
+- Every client **stays in its game**. Roblox disconnects a player after 20 minutes
+  without input (error 278). After 10 minutes without any, the client moves its
+  own pointer by one pixel. It never clicks or presses a key, and it does this
+  with the dashboard closed too. A game can still have its own AFK rules.
 - Saver also **parks** the client. Its CPU is limited to 2% of one core and,
-  with encrypted swap on, its RAM to 256 MiB. It stays connected but runs far
+  with encrypted swap on, its idle memory moves out of RAM. That leaves about
+  250 to 400 MiB, and it is repeated when the client grows. It stays connected but runs far
   behind real time, so scripts and movement on that client are slow. Manual and
   the eye button restore the full budget first. See [Park idle clients](#park-idle-clients).
 - **Connection lost** means no steady server traffic for 30 seconds, even if the
   engine still reports being in a game. A parked client gets its full budget back
   after 10 quiet seconds.
+- A client that loses its game **rejoins on its own**: after a lost connection
+  (error 277), an idle kick or a server shutdown. The dashboard server does this,
+  so the page can be closed. Two clients rejoin at a time. Failed tries are repeated
+  after 1, 3, 10 and 30 minutes, then it stops. While the internet is down it waits
+  without using up tries. It joins the same place, not the same server.
+- It does not retry when Roblox **needs a security check**, or when Roblox or the
+  game ended the session on purpose, such as a kick, a ban or the account being
+  used elsewhere. The client's page says which. **Rejoin game** there tries again.
 - Linux cgroup v2 supplies whole-container RAM, working set (RAM less
   inactive file cache) and CPU use relative to one core. The first CPU
   sample needs two polls. Process RSS can count shared mappings. Do not
@@ -200,15 +226,16 @@ terminal removes the remaining demo workers.
 ### Park idle clients
 
 An idle client keeps about 800 MiB of private memory and touches a fraction of it.
-Turn on encrypted swap once per boot, as root on the Linux machine running Docker,
-so parking can move the rest out of RAM.
+Encrypted swap lets parking move the rest out of RAM. The Mac app turns it on every
+time it opens, with up to 24 GiB of the VM's disk. Elsewhere, turn it on once per
+boot, as root on the Linux machine running Docker.
 
 ```sh
 sudo ./scripts/host-swap on 8                                      # Linux
 colima ssh -p rattle -- sudo bash -s on 8 < scripts/host-swap      # Colima
 ```
 
-Allow about 1 GiB of swap per client. It needs `cryptsetup`. `off` removes the
+Allow about 1 GiB of swap per client. `auto` picks a size that leaves disk free. It needs `cryptsetup`. `off` removes the
 swap file and restores the previous kernel settings, and `status` shows usage.
 
 Without it, or if the machine has any other swap on disk, parking only limits CPU.
@@ -235,7 +262,9 @@ multiple clients are present. The benchmark samples the live dashboard
 For a fair comparison, keep the same scene and wait at least 30 seconds
 after joining. Run `python3 -B scripts/test-launch.py` for the offline
 capacity, cache integrity, join and hidden input tests, and
-`python3 -B scripts/test-budget.py` for parking and lost connections. On Linux,
+`python3 -B scripts/test-budget.py` for parking and lost connections, and
+`python3 -B scripts/test-sync.py` for synced controls, and
+`python3 -B scripts/test-rejoin.py` for rejoining. On Linux,
 `python3 -B scripts/test-session.py` covers the Windows saved-account handoff.
 
 ## Single-place check
