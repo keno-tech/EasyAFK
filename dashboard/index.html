@@ -212,6 +212,15 @@
     </div>
     <form id="profile-form" autocomplete="off">
       <p id="bulk-names" class="bulk-names" hidden></p>
+      <div class="field" id="login-field" hidden>
+        <span class="field-title" id="login-title">Roblox account</span>
+        <div class="login-row" role="group" aria-labelledby="login-title">
+          <span id="login-status" class="login-status" role="status"></span>
+          <button type="button" id="login-start" class="button">Sign in with Roblox</button>
+        </div>
+        <div id="login-choices" class="login-choices" hidden></div>
+        <small class="muted">Opens Roblox's own sign-in page. The sign-in stays encrypted on this Mac, so Start works without asking again.</small>
+      </div>
       <div class="field" id="name-field">
         <label for="profile-name">Account label</label>
         <input id="profile-name" required maxlength="32" pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,31}" placeholder="e.g. Test_01" spellcheck="false" aria-describedby="name-hint" title="Use letters, numbers, underscores or hyphens. Start with a letter, number or underscore.">
@@ -232,7 +241,7 @@
         <input type="hidden" id="profile-place">
       </div>
       <p id="profile-message" class="form-message" role="status"></p>
-      <p class="muted">Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.</p>
+      <p id="prompt-note" class="muted">Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.</p>
       <div class="dialog-actions">
         <button type="button" id="remove-profile" class="button danger" title="Forget this shortcut. Running clients stay open." hidden>Remove</button>
         <button type="button" id="save-another" class="button">Save and add another</button>

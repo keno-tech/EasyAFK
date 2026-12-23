@@ -16,6 +16,7 @@ import uuid
 
 import budget
 import profile_lock
+import saved_accounts
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".cache" / "tonic-dashboard"
@@ -248,7 +249,7 @@ def park(name):
         print("Could not read this client's status. It keeps its full budget.", flush=True)
 
 
-def launch(image, state, place, *, dialog=False):
+def launch(image, state, place, *, dialog=False, account=None):
     name = 'tonic-live-' + uuid.uuid4().hex
     proc = None
     try:
@@ -256,7 +257,10 @@ def launch(image, state, place, *, dialog=False):
             capacity(image)
             volume = prepare(image, state)
         print("This session contacts Roblox. Private temporary disk cache enabled.", flush=True)
-        session = dialog_session(os.environ["TONIC_ACCOUNT_LABEL"], place) if dialog else read_session()
+        if account:
+            session = saved_accounts.session(account)
+        else:
+            session = dialog_session(os.environ["TONIC_ACCOUNT_LABEL"], place) if dialog else read_session()
         if not session or session.startswith(".ROBLOSECURITY=") or re.search(r'[\s;,\x00-\x1f]', session):
             raise SystemExit("Invalid session format.")
         with exclusive(state.with_suffix(".lock")):
@@ -317,6 +321,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('place', nargs='?')
     parser.add_argument('--dialog', action='store_true')
+    parser.add_argument('--account', help='ID of an account saved by the Mac app')
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--refresh', action='store_true')
     args = parser.parse_args()
@@ -327,15 +332,20 @@ if __name__ == '__main__':
                 prepare(image, state, args.refresh)
         elif args.place and re.fullmatch('[1-9][0-9]{0,18}', args.place):
             label = os.getenv("TONIC_ACCOUNT_LABEL", "")
-            if args.dialog:
+            if args.account:
+                if not label or not re.fullmatch(saved_accounts.USER, args.account):
+                    parser.error("A saved account needs a label and a numeric ID.")
+            elif args.dialog:
                 if sys.platform != "darwin" or not label:
                     parser.error("The native prompt requires a labelled macOS launch.")
             elif not (sys.stdin.isatty() and sys.stdout.isatty()):
                 parser.error("Use a private interactive terminal.")
-            with profile_lock.reserve(label):
+            # One Roblox account cannot play twice, even under two labels.
+            same_user = "user-" + args.account if args.account else ""
+            with profile_lock.reserve(label), profile_lock.reserve(same_user):
                 if label:
                     print(f"EasyAFK · {label} · Place {args.place}", flush=True)
-                launch(image, state, args.place, dialog=args.dialog)
+                launch(image, state, args.place, dialog=args.dialog, account=args.account)
         else:
             parser.error("Use a private interactive terminal with a numeric place ID.")
     except profile_lock.AlreadyOpen as error:

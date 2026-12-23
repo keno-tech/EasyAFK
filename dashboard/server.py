@@ -16,6 +16,7 @@ import sys
 import budget
 import watch
 import profile_lock
+import saved_accounts
 from profile_lock import PROFILE
 
 HERE = Path(__file__).resolve().parent
@@ -182,10 +183,11 @@ class Worker:
 
 
 def open_account(body):
-    name, place = body.get("name"), body.get("place")
-    if (set(body) != {"op", "name", "place"} or not isinstance(name, str)
+    name, place, user = body.get("name"), body.get("place"), body.get("user")
+    if (set(body) - {"user"} != {"op", "name", "place"} or not isinstance(name, str)
             or not re.fullmatch(PROFILE, name) or not isinstance(place, str)
-            or not re.fullmatch("[1-9][0-9]{0,18}", place)):
+            or not re.fullmatch("[1-9][0-9]{0,18}", place)
+            or "user" in body and not (isinstance(user, str) and re.fullmatch(saved_accounts.USER, user))):
         raise ValueError
     # Early feedback for an existing window. The launcher owns the actual
     # lifetime lock, including races between requests from different tabs.
@@ -198,7 +200,7 @@ def open_account(body):
     # No shell, terminal or inherited dashboard streams. A running game
     # survives a dashboard restart and is rediscovered through Docker.
     return subprocess.Popen(
-        [sys.executable, str(HERE / "launch.py"), "--dialog", place],
+        [sys.executable, str(HERE / "launch.py"), *(["--account", user] if user else ["--dialog"]), place],
         cwd=HERE.parent, start_new_session=True,
         env=dict(os.environ, DOCKER_CONTEXT=context, TONIC_ACCOUNT_LABEL=name),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -235,7 +237,8 @@ class Launches:
                     code = proc.poll()
                     if code is None:
                         return {"name": name, "state": "pending"}
-                    self.last = {"name": name, "state": "cancelled" if code == 130 else "failed"}
+                    states = {saved_accounts.CANCELLED: "cancelled", saved_accounts.REJECTED: "expired"}
+                    self.last = {"name": name, "state": states.get(code, "failed")}
                 self.pending = None
             return self.last
 
@@ -244,6 +247,7 @@ class Fleet:
     def __init__(self, demos, endpoint=""):
         self.demos, self.endpoint = demos, endpoint
         self.launches = Launches()
+        self.saved = saved_accounts.SavedAccounts()
         self.workers = {}
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=10)
@@ -299,10 +303,18 @@ class Fleet:
         can_launch = sys.platform == "darwin" and not self.demos
         if body.get("op") == "launch" and can_launch:
             return self.launches.start(body)
+        if body == {"op": "signin"} and can_launch:
+            return self.saved.sign_in()
+        if body.get("op") == "forget" and can_launch:
+            return self.saved.forget(body)
         if body.get("op") == "list":
             clients = list(self.pool.map(Worker.status, self.snapshot()))
-            return {"canLaunch": can_launch, "clients": clients, "launch": self.launches.status(clients),
-                    "nativePrompt": can_launch}
+            result = {"canLaunch": can_launch, "clients": clients, "launch": self.launches.status(clients),
+                      "nativePrompt": can_launch, "canSignIn": bool(can_launch and saved_accounts.helper())}
+            if result["canSignIn"]:
+                result.update(signin=self.saved.status(), accounts=self.saved.accounts(),
+                              accountsProblem=self.saved.problem)
+            return result
         cmd = command(body)
         with self.lock:
             worker = self.workers.get(body.get("id"))

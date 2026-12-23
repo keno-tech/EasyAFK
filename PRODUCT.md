@@ -12,11 +12,11 @@ Each person runs EasyAFK locally on their own computer. Frequent users may keep 
 
 ## Product purpose
 
-Help users pick a Roblox starting place, organize local account shortcuts, open individual sessions, check connection and resource usage, and stop or control the right client. A saved label identifies a shortcut. It does not verify Roblox identity.
+Help users pick a Roblox starting place, organize local account shortcuts, open individual sessions, check connection and resource usage, and stop or control the right client. A saved label identifies a shortcut. On macOS the app links it to a Roblox account that Roblox confirmed at sign-in.
 
 ## Operating constraints
 
-The local Python server serves HTML, CSS and JavaScript on loopback. The browser keeps labels and Place IDs for that origin. The game catalog is an offline snapshot with embedded artwork. On macOS, the launcher uses a private system dialog for one interactive sign-in and runs the client in the background. Credentials stay out of the dashboard. Docker capacity and join checks limit concurrent play independently of roster size.
+The local Python server serves HTML, CSS and JavaScript on loopback. The browser keeps labels and Place IDs for that origin. The game catalog is an offline snapshot with embedded artwork. On macOS, the app opens Roblox's sign-in page once per account, keeps the session encrypted, and runs the client in the background. Without the app, a private system dialog asks for each launch. Credentials stay out of the dashboard. Docker capacity and join checks limit concurrent play independently of roster size.
 
 ## Interaction
 

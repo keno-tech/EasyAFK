@@ -24,9 +24,36 @@ already running, and opens it in your browser. No Terminal window is needed.
 The app runs this checkout, so rebuild it only if you move the folder or change
 `mac/`. Complete the first-time setup below first.
 
+### Saved accounts on the Mac
+
+1. Choose **Add account**, then **Sign in with Roblox**. Roblox's own sign-in
+   page opens in a private window. Its title shows the page address.
+2. Sign in. The window closes and the username fills in as the label.
+3. Pick a game, choose **Save account**, then **Start**. Later starts do not ask again.
+
+Shortcuts saved before this feature ask you to sign in the first time you start
+them. **Paste session** in the sign-in window accepts a `.ROBLOSECURITY` value
+instead. Google may refuse to sign in inside an app window. Use the account's
+password or **Other sign-in options** there.
+
+- Sessions are stored in `~/Library/Application Support/EasyAFK/accounts.dat`,
+  encrypted with a key in your login keychain. Other users of the Mac cannot
+  read them. Programs you run as yourself can. Passwords are never saved.
+- Each start asks Roblox whether the session still works, and saves the new one
+  if Roblox replaces it. If Roblox rejects it, **Start** opens the sign-in window again.
+- **Remove** deletes the saved session from this Mac. It does not sign the
+  account out. Do that in Roblox settings.
+- The dashboard page and server see usernames and user IDs, never a session. The
+  launcher reads it from the app through a pipe.
+- One Roblox account cannot be saved under two labels or started twice.
+
+### Logs and tests
+
 Quitting the browser leaves the dashboard and VM running. Logs are in
 `~/Library/Logs/EasyAFK.log` and `EasyAFK-dashboard.log`. Run
-`python3 -B scripts/test-mac-app.py` for the startup tests.
+`python3 -B scripts/test-mac-app.py` for the startup tests and
+`python3 -B scripts/test-mac-signin.py` for saved accounts. The second one briefly
+opens a window with a fake sign-in page.
 
 ## Try it without an account
 
@@ -76,7 +103,7 @@ in each one. Start the live dashboard from the project directory.
 
 Open [the dashboard](http://127.0.0.1:8765/). It only discovers opted-in
 sessions. Read the single-place safety notes below before attaching one.
-On macOS, choose **Add account** and enter a label. Type a game name to
+On macOS, choose **Add account**, sign in or enter a label. Type a game name to
 see matching icons and starting Place IDs. Use the arrow keys and Enter to
 choose a result, click a cover, or paste a custom numeric Place ID. Choose **Save account**
 and **Start**. Use **Save and add another** to keep the same game for the next label.
@@ -96,18 +123,19 @@ The icons are embedded locally so searches make no network requests.
 
 Each person runs a separate local dashboard. Keep using the same browser profile
 and port to see your shortcuts. A list of 50 shortcuts uses no game clients
-until you start one. Each game session still needs its own sign-in and resources.
+until you start one. Each game session still needs its own account and resources.
 
-On macOS, **Start** prepares the runtime and opens a private system dialog
+With the [Mac app](#mac-app) installed, **Start** uses the saved sign-in. Without
+it, **Start** on macOS prepares the runtime and opens a private system dialog
 for this launch only. Check the label and Place ID. Cancel if you did not
 request it. The hidden prompt times out after three minutes. One launch at
 a time can be pending. The dashboard receives only the launch status.
 The label
 is a nickname, not a verified Roblox username. It appears in Docker metadata
-and on the client tile. Only the label and Place ID are saved in this browser.
+and on the client tile. Only the label, Place ID and Roblox user ID are saved in this browser.
 The launcher reserves each profile label from startup through shutdown. Labels
 ignore capitalization. Use **Cancel** in the prompt to abandon a pending sign-in. **Remove** forgets the shortcut and
-**Shut down** stops a running client. A new launch always requires sign-in.
+**Shut down** stops a running client.
 
 Alternatively, in a separate private terminal per test account, run the
 following with the desired place ID.
@@ -263,8 +291,9 @@ tell you whether a server connection occurred.
 ## Privacy boundaries
 
 - The Windows launcher can [save accounts](windows/README.md#saved-accounts). It keeps
-  their sessions on disk, encrypted for the current Windows user. The dashboard,
-  the Linux scripts and the runtime do not save sessions.
+  their sessions on disk, encrypted for the current Windows user. So can the
+  [Mac app](#saved-accounts-on-the-mac), with a key in the login keychain. The
+  dashboard, the Linux scripts and the runtime do not save sessions.
 - Dashboard sessions store downloads, decompressed game assets and patch
   backups in a dedicated anonymous Docker volume per client. After loading,
   the launcher asks Linux to release cold file pages. The cache can contain

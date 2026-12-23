@@ -35,6 +35,7 @@ const visibleTiles = new Set();
 const busy = new Set();        // ids with a tune or shutdown in progress
 const accountViews = new Map(); // account label -> row elements
 let launchRequest = null; // Local request until the server acknowledges it.
+let signInWaiter = null; // { serial, resolve } while the Roblox sign-in window is open
 
 const state = {
   clients: [],
@@ -42,6 +43,9 @@ const state = {
   canLaunch: false,
   nativePrompt: false,
   launch: null,
+  canSignIn: false, // The Mac app can save Roblox accounts.
+  accountsProblem: null,
+  accounts: [],     // saved Roblox accounts: { id, name, expired }, never sessions
   view: 'overview',
   filter: 'all',
   sort: 'name',
@@ -168,14 +172,20 @@ async function refreshList() {
     if (!Array.isArray(data.clients)) throw new Error('Unexpected response from the dashboard server');
     state.canLaunch = Boolean(data.canLaunch);
     state.nativePrompt = Boolean(data.nativePrompt);
+    state.canSignIn = Boolean(data.canSignIn);
     if (epoch === state.epoch) {
+      state.accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      if (data.accountsProblem && data.accountsProblem !== state.accountsProblem) toast(data.accountsProblem, 'bad');
+      state.accountsProblem = data.accountsProblem || null;
       const before = state.launch;
       state.launch = data.launch || null;
       if (before?.state === 'pending' && state.launch?.name === before.name) {
-        if (state.launch.state === 'cancelled') toast(`${before.name} sign-in cancelled or timed out.`);
+        if (state.launch.state === 'cancelled') toast(state.canSignIn ? `${before.name} was not started.` : `${before.name} sign-in cancelled or timed out.`);
         if (state.launch.state === 'failed') toast(`${before.name} could not start. Check Docker, available memory and session validity.`, 'bad');
+        if (state.launch.state === 'expired') toast(`Roblox ended the sign-in for ${before.name}. Choose Start to sign in again.`, 'bad');
       }
       acceptClients(data.clients);
+      settleSignIn(data.signin);
     }
     setConnection(null);
   } catch (error) {
@@ -185,6 +195,52 @@ async function refreshList() {
     listTimer = setTimeout(refreshList, LIST_INTERVAL_MS);
   }
 }
+
+/* ---------- Saved Roblox accounts ---------- */
+
+const findLogin = (user) => state.accounts.find((account) => account.id === user) || null;
+const hasLogin = (profile) => { const login = findLogin(profile.user); return Boolean(login) && !login.expired; };
+const profileUsing = (user, except = '') => state.profiles.find((item) => item.user === user && item.name !== except);
+
+function settleSignIn(signin) {
+  if (!signInWaiter) return;
+  const waiter = signInWaiter;
+  const ours = signin?.serial === waiter.serial;
+  if (ours && signin.state === 'pending') return;
+  signInWaiter = null;
+  waiter.resolve(ours ? signin : { state: 'failed', error: 'The dashboard lost track of this sign-in. If you finished it, choose Add account to find it.' });
+}
+
+/** Open Roblox's sign-in window. Returns the saved account, or null if the user closed it. */
+async function signIn() {
+  if (signInWaiter) throw new Error('Finish or close the open Roblox sign-in window first.');
+  const { serial } = await api({ op: 'signin' });
+  state.epoch += 1; // A list response from before this request does not know the new window.
+  const result = await new Promise((resolve) => {
+    signInWaiter = { serial, resolve };
+    renderLogin();
+  });
+  if (result.state === 'failed') throw new Error(result.error);
+  return result.state === 'saved' ? result.account : null;
+}
+
+/** Make sure a shortcut has a working sign-in. Returns the updated shortcut, or null to stop. */
+async function ensureLogin(profile) {
+  if (hasLogin(profile)) return profile;
+  toast(`Sign in to ${findLogin(profile.user)?.name || profile.name} in the Roblox window.`);
+  const account = await signIn();
+  if (!account) return null;
+  if (profile.user && profile.user !== account.id) {
+    throw new Error(`you signed in as ${account.name}, which is a different Roblox account. Edit this account to switch.`);
+  }
+  const other = profileUsing(account.id, profile.name);
+  if (other) throw new Error(`${account.name} is already saved as ${other.name}.`);
+  const linked = { ...profile, user: account.id };
+  saveProfiles(savedProfiles().map((item) => (item.name === profile.name ? { ...item, user: account.id } : item)));
+  return linked;
+}
+
+window.addEventListener('focus', () => { if (signInWaiter) refreshList(); });
 
 function setConnection(problem) {
   $('link').dataset.tone = problem ? 'bad' : 'good';
@@ -440,6 +496,7 @@ function render() {
   }
   renderTiles();
   renderRoster();
+  if ($('profiles').open) renderLogin();
   if (client) {
     renderStage(client);
     renderPanels(client);
@@ -538,7 +595,9 @@ function renderRosterEmpty(show, query) {
     if (state.filter === 'stopped' && (!state.canLaunch || !state.profiles.length)) text = 'There are no saved accounts to start.';
     action = 'Show all';
   } else if (state.canLaunch) {
-    [title, text, action] = ['Save your first account', 'Give it a label and a game, then start it from this list whenever you need it.', 'Add account'];
+    [title, text, action] = ['Save your first account', state.canSignIn
+      ? 'Sign in with Roblox and pick a game. After that, Start is all you need.'
+      : 'Give it a label and a game, then start it from this list whenever you need it.', 'Add account'];
   }
   setText($('roster-empty-title'), title);
   setText($('roster-empty-text'), text);
@@ -591,7 +650,8 @@ function renderAccounts(profiles) {
     accountViews.delete(name);
   }
   const list = $('saved-profiles');
-  profiles.forEach(({ name, place }, index) => {
+  profiles.forEach((profile, index) => {
+    const { name, place } = profile;
     if (!accountViews.has(name)) accountViews.set(name, createAccountRow(name));
     const view = accountViews.get(name);
     if (list.children[index] !== view.root) list.insertBefore(view.root, list.children[index] || null);
@@ -603,27 +663,37 @@ function renderAccounts(profiles) {
     setText(view.game, gameName(place));
     view.game.title = `${gameName(place)}, Place ID ${place}`;
     setText(view.place, place);
-    const messages = { pending: 'Starting…', cancelled: 'Cancelled', failed: 'Launch failed' };
-    setText(view.status, messages[launch] || 'Not running');
-    view.status.dataset.tone = launch === 'pending' ? 'wait' : launch === 'failed' ? 'bad' : '';
-    view.root.dataset.launched = String(launch === 'pending');
-    view.start.disabled = current?.state === 'pending';
-    view.start.title = view.start.disabled ? 'Finish or cancel the current macOS sign-in first.' : '';
-    setText(view.startLabel, launch === 'pending' ? 'Starting…' : launch ? 'Retry' : 'Start');
+    const messages = { signin: 'Signing in…', pending: 'Starting…', cancelled: 'Cancelled', failed: 'Launch failed' };
+    const signInNeeded = state.canSignIn && !hasLogin(profile);
+    setText(view.status, messages[launch] || (signInNeeded ? 'Sign-in needed' : 'Not running'));
+    const active = launch === 'pending' || launch === 'signin';
+    view.status.dataset.tone = active ? 'wait' : launch === 'failed' ? 'bad' : '';
+    view.root.dataset.launched = String(active);
+    view.start.disabled = current?.state === 'pending' || current?.state === 'signin';
+    view.start.title = view.start.disabled ? 'Wait for the current start or sign-in to finish.' : '';
+    setText(view.startLabel, launch === 'signin' ? 'Signing in…' : active ? 'Starting…' : launch === 'failed' ? 'Retry' : 'Start');
   });
 }
 
 async function launchProfile(name) {
-  const profile = state.profiles.find((item) => item.name === name);
+  let profile = state.profiles.find((item) => item.name === name);
   if (!profile || launchRequest || state.launch?.state === 'pending') return;
   if (!state.nativePrompt) return toast('Restart the dashboard server to enable macOS sign-in.', 'bad');
-  launchRequest = { name, state: 'pending' };
+  const saved = state.canSignIn;
+  launchRequest = { name, state: saved && !hasLogin(profile) ? 'signin' : 'pending' };
   render();
   try {
-    await api({ op: 'launch', name, place: profile.place });
+    if (saved) {
+      profile = await ensureLogin(profile);
+      if (!profile) return;
+      launchRequest = { name, state: 'pending' };
+      render();
+    }
+    await api({ op: 'launch', name, place: profile.place, ...(saved && { user: profile.user }) });
     state.epoch += 1;
     state.launch = launchRequest;
-    toast(`Preparing ${name}. Complete the private macOS prompt when it appears.`);
+    toast(saved ? `Starting ${name}. It appears here once it is running.`
+      : `Preparing ${name}. Complete the private macOS prompt when it appears.`);
   } catch (error) {
     toast(`${name}: ${errorText(error)}`, 'bad');
   } finally {
@@ -1263,7 +1333,7 @@ for (const game of games.slice(0, FEATURED_GAMES)) {
 function savedProfiles() {
   const profiles = JSON.parse(localStorage.getItem(profileKey) || '[]');
   return profiles.filter(p => typeof p?.name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/.test(p.name)
-    && typeof p.place === 'string' && /^[1-9][0-9]{0,18}$/.test(p.place));
+    && typeof p.place === 'string' && validPlace(p.place) && (p.user === undefined || validPlace(p.user)));
 }
 
 function loadProfiles() {
@@ -1281,8 +1351,89 @@ function saveProfiles(profiles) {
   render();
 }
 
+/* The Roblox account chosen in the editor. */
+let loginUser = '';
+let editorVisit = 0; // Changes whenever the editor is reused, so a late sign-in cannot fill the wrong form.
+
+function renderLogin() {
+  const show = state.canSignIn && !assigning.length;
+  $('login-field').hidden = !show;
+  setText($('prompt-note'), state.canSignIn
+    ? 'Labels and Place IDs stay in this browser. Removing an account also deletes its saved sign-in.'
+    : 'Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.');
+  if (!show) return;
+  const login = findLogin(loginUser);
+  const ready = login && !login.expired;
+  setText($('login-status'), signInWaiter ? 'Finish signing in in the Roblox window.'
+    : ready ? `Signed in as ${login.name}` : loginUser ? 'This account needs a new sign-in.' : 'Not signed in yet');
+  $('login-status').dataset.tone = signInWaiter ? 'wait' : ready ? 'good' : '';
+  setText($('login-start'), ready ? 'Use another account' : 'Sign in with Roblox');
+  $('login-start').className = `button${ready ? '' : ' primary'}`;
+  $('login-start').disabled = Boolean(signInWaiter);
+  const free = loginUser ? [] : state.accounts.filter((account) => !profileUsing(account.id));
+  $('login-choices').hidden = !free.length;
+  const key = free.map((account) => `${account.id} ${account.name} ${account.expired}`).join();
+  if ($('login-choices').dataset.key === key) return; // Keep focus while the list refreshes.
+  $('login-choices').dataset.key = key;
+  $('login-choices').replaceChildren(element('span', 'muted', 'Saved, not in your list:'), ...free.map((account) => {
+    const group = element('span', 'login-choice');
+    const use = element('button', 'button', account.expired ? `${account.name} (expired)` : account.name);
+    use.type = 'button';
+    use.disabled = account.expired;
+    use.addEventListener('click', () => chooseLogin(account));
+    const forget = element('button', 'button icon-only quiet');
+    forget.type = 'button';
+    forget.title = 'Delete this saved sign-in';
+    forget.setAttribute('aria-label', `Delete the saved sign-in for ${account.name}`);
+    forget.append(svgUse('#i-close', 'icon'));
+    forget.addEventListener('click', () => forgetLogin(account));
+    group.append(use, forget);
+    return group;
+  }));
+}
+
+async function forgetLogin(account) {
+  try {
+    await api({ op: 'forget', user: account.id });
+    state.epoch += 1;
+    state.accounts = state.accounts.filter((item) => item.id !== account.id);
+    profileMessage(`Deleted the saved sign-in for ${account.name}.`);
+  } catch (error) {
+    profileMessage(errorText(error));
+  }
+  renderLogin();
+}
+
+function chooseLogin(account) {
+  const other = profileUsing(account.id, editing);
+  if (other) return profileMessage(`${account.name} is already saved as ${other.name}.`);
+  loginUser = account.id;
+  if (!$('profile-name').value) $('profile-name').value = account.name;
+  profileMessage('');
+  renderLogin();
+  gameSearch.focus();
+}
+
+async function signInFromEditor() {
+  const visit = editorVisit;
+  const here = () => visit === editorVisit && $('profiles').open;
+  $('login-start').disabled = true;
+  profileMessage('');
+  try {
+    const account = await signIn();
+    if (account && here()) chooseLogin(account);
+    else if (account) toast(`Saved the sign-in for ${account.name}. Choose Add account to use it.`);
+  } catch (error) {
+    if (here()) profileMessage(errorText(error)); else toast(errorText(error), 'bad');
+  } finally {
+    renderLogin();
+  }
+}
+
 function resetProfile() {
   editing = '';
+  loginUser = '';
+  editorVisit += 1;
   assigning = [];
   $('bulk-names').hidden = true;
   $('name-field').hidden = $('profile-name').disabled = false;
@@ -1295,6 +1446,7 @@ function resetProfile() {
   $('profile-name').value = gameSearch.value = placeInput.value = '';
   gameSearch.setCustomValidity('');
   profileMessage('');
+  renderLogin();
   showGames(true);
 }
 
@@ -1303,7 +1455,7 @@ function openProfiles(game, browse = false) {
   resetProfile();
   if (game) selectGame(game);
   $('profiles').showModal();
-  (browse ? gameSearch : $('profile-name')).focus();
+  (browse ? gameSearch : state.canSignIn ? $('login-start') : $('profile-name')).focus();
 }
 
 function editProfile(name) {
@@ -1312,6 +1464,8 @@ function editProfile(name) {
   stopControl();
   resetProfile();
   editing = name;
+  loginUser = profile.user || '';
+  renderLogin();
   setText($('editor-title'), `Edit ${name}`);
   setText($('save-profile'), 'Save changes');
   $('save-another').hidden = true;
@@ -1337,6 +1491,7 @@ function openBulkAssign() {
   setText($('bulk-names'), assigning.join(', '));
   $('bulk-names').hidden = false;
   $('name-field').hidden = $('profile-name').disabled = true;
+  renderLogin();
   $('save-another').hidden = true;
   setText($('save-profile'), 'Assign game');
   $('profiles').showModal();
@@ -1393,7 +1548,9 @@ function saveProfile(addAnother) {
       $('profile-name').focus();
       return;
     }
-    saveProfiles([{ name, place }, ...others]);
+    const twin = loginUser && others.find((profile) => profile.user === loginUser);
+    if (twin) return profileMessage(`This Roblox account is already saved as ${twin.name}.`);
+    saveProfiles([{ name, place, ...(loginUser && { user: loginUser }) }, ...others]);
   } catch {
     profileMessage('Unable to save. Allow local storage in this browser.');
     return;
@@ -1401,8 +1558,8 @@ function saveProfile(addAnother) {
   if (addAnother) {
     resetProfile();
     selectGame(byPlace.get(place) || { place });
-    profileMessage(`Saved ${name}. Enter the next label.`);
-    $('profile-name').focus();
+    profileMessage(state.canSignIn ? `Saved ${name}. Sign in to the next account.` : `Saved ${name}. Enter the next label.`);
+    (state.canSignIn ? $('login-start') : $('profile-name')).focus();
     return;
   }
   $('profiles').close();
@@ -1411,8 +1568,23 @@ function saveProfile(addAnother) {
   toast(`Saved ${name}`);
 }
 
-function removeProfile() {
+async function removeProfile() {
   const name = editing;
+  const user = state.canSignIn && state.profiles.find((profile) => profile.name === name)?.user;
+  if (user) {
+    const confirmed = await confirmAction({
+      title: `Remove ${name}?`,
+      text: 'This deletes its saved sign-in from this Mac. It does not sign the account out of Roblox. Do that in Roblox settings.',
+      accept: 'Remove', cancel: 'Keep', danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api({ op: 'forget', user });
+    } catch (error) {
+      profileMessage(errorText(error));
+      return;
+    }
+  }
   let removed;
   try {
     const profiles = savedProfiles();
@@ -1423,7 +1595,7 @@ function removeProfile() {
     return;
   }
   $('profiles').close();
-  toast(`Removed ${name} from this browser.`, '', removed && { label: 'Undo', run: () => restoreProfile(removed) });
+  toast(`Removed ${name} from this browser.`, '', removed && !user && { label: 'Undo', run: () => restoreProfile(removed) });
 }
 
 function restoreProfile(profile) {
@@ -1436,6 +1608,7 @@ function restoreProfile(profile) {
 }
 
 $('accounts').onclick = () => openProfiles();
+$('login-start').onclick = signInFromEditor;
 $('close-profiles').onclick = () => $('profiles').close();
 $('remove-profile').onclick = removeProfile;
 $('save-another').onclick = () => { if ($('profile-form').reportValidity()) saveProfile(true); };

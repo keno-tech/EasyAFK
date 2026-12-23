@@ -295,6 +295,15 @@ dialog::backdrop { background: rgb(4 7 11 / .74); }
 .field { min-width: 0; }
 .field label { display: block; margin-bottom: 6px; font-weight: 600; }
 .field small { display: block; margin-top: 5px; }
+.field-title { display: block; margin-bottom: 6px; font-weight: 600; }
+.login-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.login-status { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.login-status[data-tone=good] { color: var(--good); }
+.login-status[data-tone=wait] { color: var(--live); }
+.login-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.login-choice { display: inline-flex; align-items: center; }
+.login-choices .button { min-height: 32px; padding: 0 10px; }
+.login-choices .icon-only { width: 32px; padding: 0; }
 #profile-name, .game-box { width: 100%; height: 42px; padding: 0 12px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--control); }
 #profile-name:focus, .game-box:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 #profile-name:read-only { color: var(--muted); background: transparent; }

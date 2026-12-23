@@ -16,6 +16,9 @@ server_log="$HOME/Library/Logs/EasyAFK-dashboard.log"
 export PATH="${EASYAFK_BIN:+$EASYAFK_BIN:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export DOCKER_CONTEXT="colima-$profile"
 unset DOCKER_HOST
+# Lets the dashboard save Roblox accounts. It lives beside this script in the app.
+signin="$(cd "$(dirname "$0")" && pwd)/EasyAFK Sign-in.app/Contents/MacOS/EasyAFK Sign-in"
+if [[ -x $signin ]]; then export EASYAFK_SIGNIN=$signin; fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
