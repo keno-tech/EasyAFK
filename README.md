@@ -4,6 +4,17 @@ This fork of [bananamort/Tonic](https://github.com/bananamort/Tonic) starts at
 `4bc730e5`. The first milestone is a repeatable Linux build and a local
 multi-process test. The Android game engine is proprietary and is not bundled.
 
+## Windows launcher
+
+[Download TonicSetup.exe](https://github.com/keno-tech/Tonic/releases/download/v1.0.0-windows.1/TonicSetup.exe)
+or [get the ZIP, checksums and release notes](https://github.com/keno-tech/Tonic/releases/tag/v1.0.0-windows.1).
+This preview is unsigned.
+
+[Windows setup and build instructions](windows/README.md) cover the
+single-file installer. It creates a dedicated WSL 2 distribution, builds
+the pinned Tonic version and adds a desktop shortcut. Windows installation
+and game compatibility still require testing on a Windows PC.
+
 ## Try it without an account
 
 Use Git, Bash and Docker running Linux containers on x86-64 or ARM64 with

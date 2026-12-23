@@ -1,0 +1,331 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+internal sealed class Launcher : Form
+{
+    const string Url = "http://127.0.0.1:8765/";
+    const string ImageBase = "https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/";
+    static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tonic");
+    static readonly string Wsl = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+    static readonly string Exe = Path.Combine(Root, "TonicSetup.exe");
+    static readonly string Ready = Path.Combine(Root, "ready-v1");
+    static readonly string Log = Path.Combine(Root, "setup.log");
+    static readonly object LogLock = new object();
+    readonly Label title = new Label(), info = new Label(), status = new Label();
+    readonly Button action = new Button(), join = new Button(), log = new Button();
+    readonly TextBox place = new TextBox();
+    readonly ProgressBar progress = new ProgressBar();
+    Process server;
+    string distro;
+    bool busy, ready, closing;
+
+    [STAThread]
+    static void Main()
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        using (var mutex = new Mutex(true, @"Local\TonicDashboardSetup", out bool first))
+        {
+            if (!first) { MessageBox.Show("Tonic is already open. Switch to its window to start a client.", "Tonic"); return; }
+            try { Directory.CreateDirectory(Root); Application.Run(new Launcher()); }
+            catch (Exception e) { MessageBox.Show(e.Message, "Tonic setup"); }
+        }
+    }
+
+    Launcher()
+    {
+        Text = "Tonic for Windows";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(530, 326);
+        BackColor = Color.FromArgb(17, 24, 39);
+        ForeColor = Color.White;
+        Font = new Font("Segoe UI", 10);
+        Add(title, 26, 18, 484, 42, "Install Tonic");
+        title.Font = new Font("Segoe UI", 19, FontStyle.Bold);
+        Add(info, 28, 68, 474, 86, "Install a private Ubuntu environment with WSL 2, Docker Engine and Tonic. Allow 20 GB of free space and an internet connection. Windows may request administrator approval or a restart.");
+        Add(status, 28, 162, 474, 51, "Setup never requests your Roblox login.");
+        status.ForeColor = Color.FromArgb(174, 203, 232);
+        Add(progress, 28, 221, 474, 7, "");
+        Add(action, 28, 254, 168, 43, "Install");
+        Add(log, 340, 254, 162, 43, "View setup log");
+        Add(place, 28, 109, 266, 32, "");
+        Add(join, 308, 105, 194, 37, "Start client");
+        info.SendToBack();
+        place.Visible = join.Visible = false;
+        action.BackColor = Color.FromArgb(81, 224, 194);
+        action.ForeColor = BackColor;
+        action.Click += async (s, e) => { if (ready) Open(Url); else await Install(); };
+        join.Click += (s, e) => StartClient();
+        log.Click += (s, e) => {
+            if (File.Exists(Log)) Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + Log + "\"");
+        };
+        log.Enabled = File.Exists(Log);
+        Shown += async (s, e) => { if (File.Exists(Ready) || (File.Exists(Exe) && Application.ExecutablePath.Equals(Exe, StringComparison.OrdinalIgnoreCase))) await Install(); };
+        FormClosing += (s, e) => {
+            if (busy && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                MessageBox.Show("Please let the current installation step finish.", Text);
+                return;
+            }
+            closing = true;
+            if (server != null && !server.HasExited) server.StandardInput.Close();
+        };
+    }
+
+    void Add(Control c, int x, int y, int w, int h, string text)
+    {
+        c.SetBounds(x, y, w, h);
+        c.Text = text;
+        if (c is Button b) {
+            b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0;
+            b.BackColor = Color.FromArgb(42, 57, 78); b.Cursor = Cursors.Hand;
+        }
+        Controls.Add(c);
+    }
+
+    static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    static void Record(string text)
+    {
+        lock (LogLock) File.AppendAllText(Log, text + Environment.NewLine);
+    }
+
+    void Report(string text, int percent)
+    {
+        if (closing) return;
+        if (InvokeRequired) { BeginInvoke(new Action(() => Report(text, percent))); return; }
+        status.Text = text;
+        progress.Value = percent;
+    }
+
+    static string Resource(string name)
+    {
+        using (var f = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+        using (var r = new StreamReader(f)) return r.ReadToEnd().Replace("\r\n", "\n");
+    }
+
+    static ProcessStartInfo Quiet(string args) => new ProcessStartInfo(Wsl, args) {
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+        RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Root
+    };
+
+    static int Run(string args, string script = null, bool record = true)
+    {
+        var start = Quiet(args);
+        if (script != null) start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
+        using (var p = new Process { StartInfo = start }) {
+            DataReceivedEventHandler write = (s, e) => {
+                if (record && !string.IsNullOrEmpty(e.Data)) Record(e.Data.Replace("\0", ""));
+            };
+            p.OutputDataReceived += write; p.ErrorDataReceived += write;
+            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            if (script != null) {
+                var bytes = Encoding.UTF8.GetBytes(script);
+                p.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+            }
+            p.StandardInput.Close();
+            p.WaitForExit();
+            return p.ExitCode;
+        }
+    }
+
+    string Linux(string user, string command) =>
+        "-d " + distro + " -u " + user + " --cd / --exec " + command;
+
+    void Shortcut()
+    {
+        if (!String.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase))
+            File.Copy(Application.ExecutablePath, Exe, true);
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        dynamic link = shell.CreateShortcut(Path.Combine(desktop, "Tonic Dashboard.lnk"));
+        link.TargetPath = Exe;
+        link.WorkingDirectory = Root;
+        link.Description = "Open Tonic and manage local clients";
+        link.Save();
+    }
+
+    bool WslReady()
+    {
+        if (!File.Exists(Wsl)) throw new Exception("WSL is missing. Update Windows and install WSL 2 first.");
+        if (Run("--status", null, false) == 0) return true;
+        Report("Approve Windows Subsystem for Linux setup in the Windows prompt.", 7);
+        using (var p = Process.Start(new ProcessStartInfo(Wsl, "--install --no-distribution") {
+            UseShellExecute = true, Verb = "runas"
+        })) {
+            p.WaitForExit();
+            if (p.ExitCode == 3010) return false;
+            if (p.ExitCode != 0)
+                throw new Exception("WSL installation failed. Check virtualization and Windows Update.");
+        }
+        return Run("--status", null, false) == 0;
+    }
+
+    void Import()
+    {
+        string name = Path.Combine(Root, "distro.txt");
+        if (!File.Exists(name)) File.WriteAllText(name, "Tonic-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+        distro = File.ReadAllText(name).Trim();
+        if (!Regex.IsMatch(distro, @"^Tonic-[0-9a-f]{12}$")) throw new Exception("Invalid distribution record.");
+        string data = Path.Combine(Root, distro);
+        if (File.Exists(Path.Combine(data, "ext4.vhdx"))) return;
+        if (new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace < 20L * 1024 * 1024 * 1024)
+            throw new Exception("Free at least 20 GiB on the Windows installation drive.");
+        string arch = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
+        if (arch != "AMD64" && arch != "ARM64") throw new Exception("64-bit Windows is required.");
+        string hash = arch == "AMD64" ? "2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934"
+                                      : "e113b8c49af3ab49b992b8e29550fc921e689f211abc338176f8243786173a32";
+        string archive = Path.Combine(Root, "ubuntu.tar.gz");
+        string url = ImageBase + "ubuntu-noble-wsl-" + arch.ToLowerInvariant() + "-24.04lts.rootfs.tar.gz";
+        Report("Downloading Ubuntu 24.04 from Canonical…", 10);
+        using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(25) })
+        using (var response = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+        using (var input = response.EnsureSuccessStatusCode().Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+        using (var output = File.Create(archive)) {
+            var buffer = new byte[131072]; int count, last = 0;
+            while ((count = input.Read(buffer, 0, buffer.Length)) > 0) {
+                output.Write(buffer, 0, count);
+                int mb = (int)(output.Length >> 20);
+                if (mb != last) { last = mb; Report("Downloading Ubuntu · " + mb + " MiB", Math.Min(32, 10 + mb / 15)); }
+            }
+        }
+        using (var sha = SHA256.Create())
+        using (var file = File.OpenRead(archive))
+            if (BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != hash)
+                throw new Exception("Ubuntu checksum mismatch. Installation stopped before import.");
+        Report("Creating your private WSL 2 distribution…", 35);
+        Directory.CreateDirectory(data);
+        if (Run("--import " + distro + " \"" + data + "\" \"" + archive + "\" --version 2") != 0)
+            throw new Exception("Ubuntu import failed. Restart Windows if WSL was just installed, then retry.");
+        File.Delete(archive);
+    }
+
+    void StartDashboard()
+    {
+        Report("Starting the local dashboard…", 96);
+        var started = new TaskCompletionSource<bool>();
+        var start = Quiet("-d " + distro + " -u tonic --cd /home/tonic/Tonic --exec python3 -u /home/tonic/dashboard-host.py");
+        start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
+        server = new Process { StartInfo = start, EnableRaisingEvents = true };
+        server.OutputDataReceived += (s, e) => {
+            if (e.Data != null && e.Data.StartsWith("Dashboard ready at " + Url.TrimEnd('/'))) started.TrySetResult(true);
+        };
+        server.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) Record(e.Data); };
+        server.Exited += (s, e) => {
+            started.TrySetResult(false);
+            if (!closing && IsHandleCreated) BeginInvoke(new Action(() => {
+                if (ready && s == server) Failed("Dashboard stopped. Click Retry to start it again.");
+            }));
+        };
+        server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
+        if (!started.Task.Wait(45000) || !started.Task.Result)
+            throw new Exception("Dashboard failed to start. Check port 8765 and the setup log.");
+        using (var client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) {
+            Timeout = TimeSpan.FromSeconds(2)
+        }) {
+            for (int i = 0; i < 20; i++) {
+                try {
+                    if (client.GetStringAsync(Url).GetAwaiter().GetResult().Contains("<title>Tonic clients</title>")) return;
+                }
+                catch (HttpRequestException) { }
+                catch (TaskCanceledException) { }
+                Thread.Sleep(500);
+            }
+        }
+        throw new Exception("Windows could not reach the dashboard. Check WSL localhost forwarding.");
+    }
+
+    bool Setup()
+    {
+        int build;
+        if (!int.TryParse((string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", ""), out build) || build < 19045)
+            throw new Exception("Use Windows 11 or Windows 10 version 22H2 with current WSL 2.");
+        Record(DateTime.Now + " Tonic setup");
+        Shortcut();
+        Report("Checking Windows Subsystem for Linux…", 4);
+        if (!WslReady()) return false;
+        Import();
+        Report("Starting Docker Engine. First setup installs Ubuntu packages.", 48);
+        if (Run(Linux("root", "/bin/bash -s"), Resource("linux.sh")) != 0)
+            throw new Exception("Linux prerequisites failed. See the setup log for details.");
+        if (!File.Exists(Ready) || Run(Linux("tonic", "/usr/bin/test -x /home/tonic/Tonic/scripts/dashboard"), null, false) != 0 ||
+            Run(Linux("tonic", "/usr/bin/test -f /home/tonic/client.sh"), null, false) != 0 ||
+            Run(Linux("tonic", "/usr/bin/docker image inspect tonic-local:dev"), null, false) != 0) {
+            Report("Building Tonic and testing offline. This can take several minutes.", 68);
+            string script = Resource("setup.sh") + "\ncat > /home/tonic/client.sh <<'END_CLIENT'\n" + Resource("client.sh") + "\nEND_CLIENT\ncat > /home/tonic/dashboard-host.py <<'END_HOST'\n" + Resource("host.py") + "\nEND_HOST\n";
+            if (Run(Linux("tonic", "/bin/bash -s"), script) != 0)
+                throw new Exception("Tonic build or offline test failed. Check the log and retry.");
+        }
+        StartDashboard();
+        File.WriteAllText(Ready, distro);
+        return true;
+    }
+
+    async Task Install()
+    {
+        busy = true; action.Enabled = false; log.Enabled = true;
+        title.Text = File.Exists(Ready) ? "Opening Tonic" : "Setting up Tonic";
+        info.Text = "The first setup downloads Ubuntu, Docker and Tonic. Keep this window open while setup runs. You can check progress in the log.";
+        try {
+            if (!await Task.Run(() => Setup())) {
+                title.Text = "Restart Windows";
+                info.Text = "After restarting, open Tonic Dashboard on your desktop to continue.";
+                Report("Windows needs to finish enabling WSL 2.", 8);
+                action.Text = "Retry";
+                return;
+            }
+            ready = true;
+            title.Text = "Tonic is running";
+            info.Text = "Enter your Roblox place ID to launch a test client.";
+            place.Visible = join.Visible = true;
+            place.BringToFront(); join.BringToFront();
+            Report("Use the hidden prompt in the new terminal for each test account. Closing this window stops the dashboard only.", 100);
+            action.Text = "Open dashboard";
+            try { Open(Url); } catch { Report("Open " + Url + " in your browser.", 100); }
+        }
+        catch (Exception ex) {
+            if (server != null) { try { server.StandardInput.Close(); } catch (InvalidOperationException) { } }
+            Record(ex.ToString());
+            Failed(ex.Message);
+        }
+        finally { busy = false; action.Enabled = true; }
+    }
+
+    void Failed(string message)
+    {
+        ready = false;
+        place.Visible = join.Visible = false;
+        title.Text = "Setup paused";
+        info.Text = message;
+        Report("Review the setup log, then retry. No PC restart happens automatically.", 0);
+        action.Text = "Retry";
+    }
+
+    void StartClient()
+    {
+        string id = place.Text.Trim();
+        if (!Regex.IsMatch(id, @"\A[1-9][0-9]{0,18}\z")) { Report("Enter a numeric place ID.", 100); return; }
+        try {
+            Process.Start(new ProcessStartInfo(Wsl, "-d " + distro +
+                " -u tonic --cd /home/tonic/Tonic --exec /bin/bash /home/tonic/client.sh " + id) {
+                UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal
+            });
+        }
+        catch (Exception e) { Report(e.Message, 100); }
+    }
+}
