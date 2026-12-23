@@ -84,7 +84,8 @@
           </div>
 
           <div id="stage" class="stage" tabindex="0" role="application" aria-label="Client preview" aria-describedby="input-status">
-            <img id="stage-image" alt="" draggable="false" hidden>
+            <canvas id="stage-image" role="img" hidden></canvas>
+            <div id="game-text" class="game-text" aria-hidden="true" hidden><span></span><i></i><span></span></div>
             <div id="stage-pattern" class="pattern" hidden>
               <svg aria-hidden="true"><use href="#test-pattern"/></svg>
               <div class="plate"><strong>Demo signal</strong><span id="pattern-name"></span><small>1280 × 720</small></div>
@@ -98,6 +99,10 @@
             <p id="input-status" class="input-status" role="status"></p>
             <p id="frame-status" class="muted"></p>
           </div>
+          <form id="type-form" class="type-form" autocomplete="off">
+            <input id="type-text" type="text" maxlength="500" placeholder="Type into the text box selected in the game" aria-label="Type into the text box selected in the game" spellcheck="false" disabled>
+            <button type="submit" id="type-send" class="button" disabled>Send</button>
+          </form>
           <section id="synced" class="synced" aria-labelledby="synced-title" hidden>
             <div class="synced-head"><h3 id="synced-title">Following along</h3><p id="synced-hint" class="muted">Untick an account to leave it out. Click a picture to steer from it.</p></div>
             <ul id="synced-list" class="synced-list"></ul>
@@ -116,7 +121,7 @@
             <h3>Mode</h3>
             <div class="presets">
               <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No preview · 1 FPS</small></span></button>
-              <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Control · 15 FPS</small></span></button>
+              <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Control · 60 FPS</small></span></button>
             </div>
           </section>
 
@@ -124,7 +129,7 @@
             <h3>Graphics</h3>
             <div class="segmented wide" role="radiogroup" aria-label="Graphics mode">
               <label><input type="radio" name="mode" value="minimal"><span>Minimal</span></label>
-              <label><input type="radio" name="mode" value="cpu-render"><span>CPU render</span></label>
+              <label><input type="radio" name="mode" value="cpu-render"><span>Render</span></label>
             </div>
             <div class="fps-row">
               <label for="fps-range">FPS limit</label>

@@ -780,6 +780,10 @@ fn print_control_response(response: &ControlResponse) -> i32 {
             println!("screenshot path={path} width={width} height={height} bytes={bytes}");
             0
         }
+        ControlResponse::Frame { path, bytes, .. } => {
+            println!("frame path={path} bytes={bytes}");
+            0
+        }
         ControlResponse::Error { message } => {
             eprintln!("worker error: {message}");
             1

@@ -13,7 +13,7 @@
 //! socket, and is unlinked when the server is dropped on clean engine exit.
 
 use crate::graphics::{mode_label, GraphicsConfig};
-use crate::screenshot::ScreenshotInfo;
+use crate::screenshot::{ImageFormat, ScreenshotInfo};
 use std::io::{self, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tonic_core::ipc::{
     read_frame, validate_launch_field, validate_send_key, validate_send_mouse, validate_send_text,
-    write_frame, ControlRequest, ControlResponse, GraphicsMode, MouseAction,
+    write_frame, ControlRequest, ControlResponse, GraphicsMode, MouseAction, TextBox,
 };
 use tonic_linker_sys::game_activity;
 
@@ -83,7 +83,11 @@ pub trait ControlBackend: Send + Sync + 'static {
     fn set_tuning(&self, _mode: GraphicsMode, _fps: u16) -> Result<(), String> {
         Err("live tuning unavailable".into())
     }
-    fn screenshot(&self) -> Result<ScreenshotInfo, String>;
+    fn screenshot(&self, format: ImageFormat) -> Result<ScreenshotInfo, String>;
+    /// The text box being edited, which the engine does not draw itself.
+    fn text_box(&self) -> Option<TextBox> {
+        None
+    }
     fn send_key(&self, evdev_code: i32, down: bool, modifiers: i32) -> Result<(), String>;
     #[allow(clippy::too_many_arguments)]
     fn send_mouse(
@@ -292,7 +296,7 @@ impl ControlBackend for RuntimeBackend {
         self.apply_tuning(mode, Some(fps))
     }
 
-    fn screenshot(&self) -> Result<ScreenshotInfo, String> {
+    fn screenshot(&self, format: ImageFormat) -> Result<ScreenshotInfo, String> {
         let mode = self.mode();
         if mode != GraphicsMode::CpuRender {
             return Err(format!(
@@ -300,7 +304,11 @@ impl ControlBackend for RuntimeBackend {
                 mode_label(mode)
             ));
         }
-        crate::screenshot::request_capture(&self.profile_dir, SCREENSHOT_TIMEOUT)
+        crate::screenshot::request_capture(&self.profile_dir, SCREENSHOT_TIMEOUT, format)
+    }
+
+    fn text_box(&self) -> Option<TextBox> {
+        crate::android::input::visible_text_box()
     }
 
     fn send_key(&self, evdev_code: i32, down: bool, modifiers: i32) -> Result<(), String> {
@@ -403,13 +411,24 @@ fn dispatch(backend: &dyn ControlBackend, request: ControlRequest) -> (ControlRe
             ),
             Err(message) => error(message),
         },
-        ControlRequest::Screenshot => match backend.screenshot() {
+        ControlRequest::Screenshot => match backend.screenshot(ImageFormat::Png) {
             Ok(info) => (
                 ControlResponse::Screenshot {
                     path: info.path,
                     width: info.width,
                     height: info.height,
                     bytes: info.bytes,
+                },
+                false,
+            ),
+            Err(message) => error(message),
+        },
+        ControlRequest::Frame => match backend.screenshot(ImageFormat::Jpeg) {
+            Ok(info) => (
+                ControlResponse::Frame {
+                    path: info.path,
+                    bytes: info.bytes,
+                    text_box: backend.text_box(),
                 },
                 false,
             ),
@@ -693,7 +712,7 @@ fn handle_connection(
                 break;
             }
         };
-        if matches!(&request, ControlRequest::Screenshot) {
+        if matches!(&request, ControlRequest::Screenshot | ControlRequest::Frame) {
             let screenshot_deadline = Instant::now() + SCREENSHOT_CONNECTION_DEADLINE;
             if screenshot_deadline > deadline {
                 deadline = screenshot_deadline;
@@ -796,12 +815,15 @@ mod tests {
             *self.mode.lock().unwrap() = mode;
             Ok(())
         }
-        fn screenshot(&self) -> Result<ScreenshotInfo, String> {
+        fn screenshot(&self, format: ImageFormat) -> Result<ScreenshotInfo, String> {
             let mode = self.current_mode();
             if mode != GraphicsMode::CpuRender {
                 return Err("Screenshot requires cpu-render mode (current mode: minimal)".into());
             }
-            self.calls.lock().unwrap().push("screenshot".into());
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("screenshot:{format:?}"));
             Ok(ScreenshotInfo {
                 path: "/tmp/tonic-fake-screenshot.png".into(),
                 width: 64,
@@ -1114,6 +1136,10 @@ mod tests {
                 bytes: 1234,
             }
         );
+        assert!(matches!(
+            request(&path, &ControlRequest::Frame),
+            ControlResponse::Frame { text_box: None, .. }
+        ));
         assert_eq!(
             request(&path, &ControlRequest::Shutdown),
             ControlResponse::Ok {
@@ -1132,7 +1158,8 @@ mod tests {
                 "leave",
                 "set_mode:minimal",
                 "set_mode:cpu-render",
-                "screenshot",
+                "screenshot:Png",
+                "screenshot:Jpeg",
                 "shutdown"
             ]
         );
@@ -1299,7 +1326,7 @@ mod tests {
         assert_eq!(crate::android::display::drain_ipc_input(0), 3);
         assert_eq!(crate::android::display::pending_input_len(), 0);
         assert!(backend.leave().is_err());
-        let err = backend.screenshot().unwrap_err();
+        let err = backend.screenshot(ImageFormat::Png).unwrap_err();
         assert!(err.contains("cpu-render"), "{err}");
         assert_eq!(backend.mode(), GraphicsMode::Minimal);
     }

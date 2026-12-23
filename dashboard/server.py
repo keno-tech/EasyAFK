@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import sys
+from urllib.parse import quote
 
 import budget
 import lane
@@ -35,7 +36,12 @@ SYNC_WAIT = 0.05
 TUNE_WAIT = 10  # Under the browser's own limit, so it always learns which clients changed.
 SETTLE_WAIT = 3
 STOP_GRACE = 20  # Seconds for a client to leave its game before Docker stops it.
-INPUTS = ("send_key", "send_mouse")
+INPUTS = ("send_key", "send_mouse", "send_text")
+MODIFIERS = 1 | 0x100000  # Android's Shift and Caps Lock.
+MAX_TEXT = 2000  # Bytes of UTF-8 in one message.
+# A live view asks for the next frame while the last one is still on its way.
+FRAME_STREAMS = 2
+IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript")}
 
@@ -52,6 +58,23 @@ def force_stop(cid):
         pass  # Normal: it already closed and its container is gone.
 
 
+def image_type(data):
+    return next((mime for start, mime in IMAGES.items() if data.startswith(start)), None)
+
+
+class Frame(bytes):
+    """An image, and the text box being typed in at that moment. The game leaves that text out of the image."""
+    text_box = None
+
+    @classmethod
+    def read(cls, data):
+        head, _, image = data[1:].partition(b"\n") if data.startswith(b"\0") else (None, None, data)
+        frame = cls(image)
+        if head:
+            frame.text_box = json.loads(head)
+        return frame if image_type(frame) else None
+
+
 def number(v, lo, hi):
     return type(v) in (float, int) and lo <= v <= hi
 
@@ -59,7 +82,7 @@ def number(v, lo, hi):
 def command(body):
     op = body.get("op")
     if op == "frame":
-        return {"op": "screenshot"}
+        return {"op": op}
     if op == "shutdown":
         return {"op": op}
     if op == "tune":
@@ -67,9 +90,15 @@ def command(body):
         if mode in ("minimal", "cpu-render") and type(fps) is int and 1 <= fps <= 60:
             return {"op": "set_tuning", "mode": mode, "fps": fps}
     if op == "send_key":
-        key, down = body.get("evdev_code"), body.get("down")
-        if type(key) is int and 1 <= key <= 767 and type(down) is bool:
-            return {"op": op, "evdev_code": key, "down": down}
+        key, down, held = body.get("evdev_code"), body.get("down"), body.get("modifiers", 0)
+        if (type(key) is int and 1 <= key <= 767 and type(down) is bool
+                and type(held) is int and held & MODIFIERS == held):
+            return {"op": op, "evdev_code": key, "down": down, "modifiers": held}
+    if op == "send_text":
+        text, submit = body.get("text"), body.get("submit", False)
+        if (isinstance(text, str) and 0 < len(text.encode()) <= MAX_TEXT and "\0" not in text
+                and type(submit) is bool):
+            return {"op": op, "text": text, "submit": submit}
     if op == "send_mouse":
         a, x, y = body.get("action"), body.get("x"), body.get("y")
         b, w = body.get("button", 0), body.get("wheel", 0)
@@ -117,8 +146,9 @@ class Bridge:
                 data = p.stdout.read(length)
                 if len(data) != length:
                     raise ValueError
-                if cmd["op"] == "screenshot" and data.startswith(b"\x89PNG\r\n\x1a\n"):
-                    return data
+                frame = Frame.read(data) if cmd["op"] == "frame" else None
+                if frame:
+                    return frame
                 return json.loads(data)
             except (OSError, ValueError):
                 self.close()
@@ -133,7 +163,8 @@ class Worker:
         self.tune_lock = threading.Lock()
         self.cancel = threading.Event()
         self.parking = None
-        self.control, self.frames = Bridge(cid), Bridge(cid)
+        self.control = Bridge(cid)
+        self.frames = [Bridge(cid) for _ in range(FRAME_STREAMS)]  # Each starts when first needed.
         self.lane = lane.Lane(self.call)
         self.last = {}
         self.meter_lock = threading.Lock()
@@ -142,13 +173,13 @@ class Worker:
     def close(self):
         self.cancel.set()
         self.lane.close()
-        for bridge in (self.control, self.frames):
+        for bridge in (self.control, *self.frames):
             with bridge.lock:
                 bridge.close()
 
     def call(self, cmd):
-        if cmd["op"] == "screenshot":
-            return self.frames.call(cmd)
+        if cmd["op"] == "frame":
+            return next((b for b in self.frames if not b.lock.locked()), self.frames[0]).call(cmd)
         return self.control.call(cmd)
 
     def restore(self):
@@ -233,11 +264,12 @@ class Worker:
             data = dict(self.last, state="starting")
         else:
             self.last = data
-            if data.get("mode") == "minimal" and self.frames.lock.acquire(blocking=False):
-                try:
-                    self.frames.close()
-                finally:
-                    self.frames.lock.release()
+            for bridge in self.frames if data.get("mode") == "minimal" else ():
+                if bridge.lock.acquire(blocking=False):
+                    try:
+                        bridge.close()
+                    finally:
+                        bridge.lock.release()
         return self.shown(data)
 
 
@@ -445,14 +477,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, code, payload, mime="application/json"):
+        box = getattr(payload, "text_box", None)
         if isinstance(payload, dict):
             payload = json.dumps(payload).encode()
         self.send_response(code)
         if code >= 400:
             self.send_header("Connection", "close")
-        self.send_header("Content-Type", mime if mime == "image/png" else mime + "; charset=utf-8")
+        self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
+        if box:
+            self.send_header("X-Text-Box", quote(json.dumps(box, ensure_ascii=False)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
         self.end_headers()
@@ -472,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Local dashboard only."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
+            if not 0 < size <= 8192:  # Room for a message and the IDs of every synced client.
                 raise ValueError
             self.connection.settimeout(15)
             body = json.loads(self.rfile.read(size))
@@ -483,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "Invalid control request."})
         except (OSError, subprocess.SubprocessError):
             return self.reply(503, {"error": "Local Docker unavailable."})
-        self.reply(200, result, "image/png" if isinstance(result, bytes) else "application/json")
+        self.reply(200, result, image_type(result) if isinstance(result, bytes) else "application/json")
 
 
 def demo_worker(index):

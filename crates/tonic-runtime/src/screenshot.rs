@@ -5,17 +5,18 @@
 //! `eglSwapBuffers` on the render thread invokes the registered callback, which
 //! reads the bound framebuffer. The requesting thread encodes and saves the PNG.
 
+use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tonic_linker_sys::headless::HeadlessFrame;
 
-use tonic_core::png;
+use tonic_core::{jpeg, png};
 
 /// Result metadata returned to the control socket for a saved screenshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,38 +27,64 @@ pub struct ScreenshotInfo {
     pub bytes: u64,
 }
 
+/// Frames that may wait at once. A live view asks for the next one while the
+/// last is still being encoded, so it can keep up with the game.
+const MAX_PENDING: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+impl ImageFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
 struct PendingCapture {
+    id: u64,
     reply: SyncSender<Result<HeadlessFrame, String>>,
 }
 
-static PENDING: OnceLock<Mutex<Option<PendingCapture>>> = OnceLock::new();
+static PENDING: Mutex<VecDeque<PendingCapture>> = Mutex::new(VecDeque::new());
+static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-fn pending_slot() -> &'static Mutex<Option<PendingCapture>> {
-    PENDING.get_or_init(|| Mutex::new(None))
+fn pending() -> MutexGuard<'static, VecDeque<PendingCapture>> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Request one screenshot on the next render-thread frame and wait up to
-/// `timeout` for it. Only one capture can be outstanding at once.
-pub fn request_capture(profile_dir: &Path, timeout: Duration) -> Result<ScreenshotInfo, String> {
+/// Request one image of an upcoming render-thread frame and wait up to
+/// `timeout` for it. Waiting requests each get a frame of their own, in order.
+pub fn request_capture(
+    profile_dir: &Path,
+    timeout: Duration,
+    format: ImageFormat,
+) -> Result<ScreenshotInfo, String> {
     let directory = profile_dir.join("screenshots");
     let (tx, rx) = mpsc::sync_channel(1);
+    let id = NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed);
     {
-        let mut slot = pending_slot().lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() || CAPTURE_ACTIVE.load(Ordering::Acquire) {
-            return Err("a screenshot capture is already in progress".into());
+        let mut waiting = pending();
+        if waiting.len() >= MAX_PENDING {
+            return Err("too many screenshot captures are already in progress".into());
         }
-        *slot = Some(PendingCapture { reply: tx });
+        waiting.push_back(PendingCapture { id, reply: tx });
         CAPTURE_ACTIVE.store(true, Ordering::Release);
     }
     match rx.recv_timeout(timeout) {
-        Ok(result) => save_frame(&directory, result?),
+        Ok(result) => save_frame(&directory, result?, format),
         Err(RecvTimeoutError::Timeout) => {
-            let mut slot = pending_slot().lock().unwrap_or_else(|e| e.into_inner());
-            if slot.take().is_some() {
-                CAPTURE_ACTIVE.store(false, Ordering::Release);
-            }
+            let mut waiting = pending();
+            waiting.retain(|capture| capture.id != id);
+            CAPTURE_ACTIVE.store(!waiting.is_empty(), Ordering::Release);
+            drop(waiting);
             Err(format!(
                 "timed out after {} ms waiting for the render thread to capture a frame (no CPU frame is bound yet, or the engine is not swapping in cpu-render mode)",
                 timeout.as_millis()
@@ -75,24 +102,33 @@ pub fn service_pending() {
     if !CAPTURE_ACTIVE.load(Ordering::Acquire) {
         return;
     }
-    let pending = {
-        let mut slot = pending_slot().lock().unwrap_or_else(|e| e.into_inner());
-        slot.take()
+    let next = {
+        let mut waiting = pending();
+        let next = waiting.pop_front();
+        CAPTURE_ACTIVE.store(!waiting.is_empty(), Ordering::Release);
+        next
     };
-    let Some(pending) = pending else {
-        CAPTURE_ACTIVE.store(false, Ordering::Release);
-        return;
-    };
-    let result = tonic_linker_sys::headless::read_current_frame_rgba();
-    CAPTURE_ACTIVE.store(false, Ordering::Release);
-    let _ = pending.reply.send(result);
+    if let Some(next) = next {
+        let _ = next
+            .reply
+            .send(tonic_linker_sys::headless::read_current_frame_rgba());
+    }
 }
 
-fn save_frame(directory: &Path, frame: HeadlessFrame) -> Result<ScreenshotInfo, String> {
+fn save_frame(
+    directory: &Path,
+    frame: HeadlessFrame,
+    format: ImageFormat,
+) -> Result<ScreenshotInfo, String> {
     let width = usize::try_from(frame.width).map_err(|_| "invalid frame width".to_string())?;
     let height = usize::try_from(frame.height).map_err(|_| "invalid frame height".to_string())?;
-    let encoded = png::encode_bottom_up_rgba_png(width, height, &frame.rgba)?;
-    save_screenshot(directory, &encoded, frame.width, frame.height)
+    let encoded = match format {
+        ImageFormat::Png => png::encode_bottom_up_rgba_png(width, height, &frame.rgba)?,
+        ImageFormat::Jpeg => {
+            jpeg::encode_bottom_up_rgba_jpeg(width, height, &frame.rgba, jpeg::LIVE_QUALITY)?
+        }
+    };
+    save_screenshot(directory, &encoded, frame.width, frame.height, format)
 }
 
 fn prepare_directory(directory: &Path) -> Result<(), String> {
@@ -125,9 +161,10 @@ fn prepare_directory(directory: &Path) -> Result<(), String> {
 
 fn save_screenshot(
     directory: &Path,
-    png_bytes: &[u8],
+    image: &[u8],
     width: i32,
     height: i32,
+    format: ImageFormat,
 ) -> Result<ScreenshotInfo, String> {
     prepare_directory(directory)?;
     let millis = SystemTime::now()
@@ -136,7 +173,7 @@ fn save_screenshot(
         .unwrap_or(0);
     for _ in 0..100 {
         let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let name = format!("screenshot-{millis}-{seq:04}.png");
+        let name = format!("screenshot-{millis}-{seq:04}.{}", format.extension());
         let path = directory.join(name);
         match OpenOptions::new()
             .write(true)
@@ -146,7 +183,7 @@ fn save_screenshot(
         {
             Ok(mut file) => {
                 let write_result = (|| -> Result<(), String> {
-                    file.write_all(png_bytes)
+                    file.write_all(image)
                         .map_err(|e| format!("could not write {}: {e}", path.display()))?;
                     file.sync_all()
                         .map_err(|e| format!("could not sync {}: {e}", path.display()))?;
@@ -163,7 +200,7 @@ fn save_screenshot(
                     path: path.display().to_string(),
                     width: u32::try_from(width).unwrap_or(0),
                     height: u32::try_from(height).unwrap_or(0),
-                    bytes: png_bytes.len() as u64,
+                    bytes: image.len() as u64,
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -181,6 +218,7 @@ pub fn capture_current_frame_to_dir(directory: &Path) -> Result<ScreenshotInfo, 
     save_frame(
         directory,
         tonic_linker_sys::headless::read_current_frame_rgba()?,
+        ImageFormat::Png,
     )
 }
 
@@ -221,14 +259,32 @@ mod tests {
     fn timeout_is_bounded_when_no_render_thread_services_the_request() {
         let dir = scratch("timeout");
         // Wait if another test in this binary left a capture active.
-        let mut guard = pending_slot().lock().unwrap_or_else(|e| e.into_inner());
-        guard.take();
+        let mut guard = pending();
+        guard.clear();
         CAPTURE_ACTIVE.store(false, Ordering::Release);
         drop(guard);
         let started = Instant::now();
-        let err = request_capture(&dir, Duration::from_millis(50)).unwrap_err();
+        // As many as a live view uses may wait together. The next is refused.
+        let waiting: Vec<_> = (0..MAX_PENDING)
+            .map(|_| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    request_capture(&dir, Duration::from_millis(400), ImageFormat::Jpeg)
+                })
+            })
+            .collect();
+        while pending().len() < MAX_PENDING {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let err = request_capture(&dir, Duration::from_millis(50), ImageFormat::Png).unwrap_err();
+        assert!(err.contains("too many"), "{err}");
+        for thread in waiting {
+            let err = thread.join().unwrap().unwrap_err();
+            assert!(err.contains("timed out"), "{err}");
+        }
+        let err = request_capture(&dir, Duration::from_millis(50), ImageFormat::Png).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!has_pending());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -249,7 +305,8 @@ mod tests {
     fn saves_owner_only_files_and_rejects_non_directory_paths() {
         let dir = scratch("save");
         let shot_dir = dir.join("screenshots");
-        let info = save_screenshot(&shot_dir, b"not-a-real-png", 4, 3).unwrap();
+        let info = save_screenshot(&shot_dir, b"not-a-real-png", 4, 3, ImageFormat::Png).unwrap();
+        assert!(info.path.ends_with(".png"));
         assert_eq!(info.width, 4);
         assert_eq!(info.height, 3);
         assert_eq!(info.bytes, 14);

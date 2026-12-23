@@ -16,7 +16,7 @@ def call(op, expected=200, origin=url, token='1', **kw):
     try:
         with http.open(req, timeout=20) as response:
             assert response.status == expected
-            if response.headers.get_content_type() == "image/png":
+            if response.headers.get_content_type().startswith("image/"):
                 return response.read()
             return json.load(response)
     except urllib.error.HTTPError as e:
@@ -45,11 +45,14 @@ assert call('tune', id=cid, mode='cpu-render', fps=17)['ok']
 for c in clients():
     assert (c['mode'], c['fps']) == (('cpu-render', 17) if c['id'] == cid else ('minimal', 1))
 for _ in range(3):
-    assert call('frame', id=cid).startswith(b'\x89PNG')
+    assert call('frame', id=cid).startswith(b'\xff\xd8\xff')
 subprocess.run(['docker', 'exec', cid, 'sh', '-c',
                 'test -z "$(ls /tmp/.local/share/tonic/profiles/test/screenshots)"'], check=True)
 for down in [True, False]:
     assert call('send_key', id=cid, evdev_code=17, down=down)['ok']
+assert call('send_key', id=cid, evdev_code=30, down=True, modifiers=1)['ok']
+assert call('send_text', id=cid, text='h\u00e9llo \uc548\ub155', submit=True)['ok']
+call('send_text', 400, id=cid, text='')
 for action in ['move', 'button-down', 'button-up', 'wheel']:
     result = call('send_mouse', id=cid, action=action, x=640, y=360,
                   button=int(action.startswith('button')), wheel=int(action == 'wheel'))
@@ -64,6 +67,7 @@ for action in ['move', 'button-down', 'button-up']:
     assert result['failed'] == [], (action, result)
 for down in [True, False]:
     assert call('send_key', ids=together, evdev_code=17, down=down)['failed'] == []
+assert call('send_text', ids=together, text='hi', submit=False)['failed'] == []
 call('shutdown', 400, ids=together)
 assert call('tune', ids=together, mode='minimal', fps=1) == everyone
 assert call('tune', id=cid, mode='cpu-render', fps=17)['ok']
@@ -72,5 +76,5 @@ for _ in range(20):
     time.sleep(.2)
     if len(clients()) == 9:
         break
-assert len(clients()) == 9 and call('frame', id=cid).startswith(b'\x89PNG')
+assert len(clients()) == 9 and call('frame', id=cid).startswith(b'\xff\xd8\xff')
 print('Ten demo clients passed isolation, tuning, previews, input, synced input, shutdown and origin checks.')

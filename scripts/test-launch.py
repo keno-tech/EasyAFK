@@ -50,6 +50,53 @@ class LaunchTests(unittest.TestCase):
                 else:
                     self.assertEqual(call.call_count, 1)
 
+    def test_graphics_card_is_used_only_when_windows_offers_one(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launch, 'WSL_DRIVERS', Path(tmp)), \
+                patch.object(launch, 'WSL_GPU', Path(tmp) / 'dxg'), patch.dict(os.environ):
+            os.environ.pop('EASYAFK_GPU', None)
+            self.assertEqual(launch.graphics(), [])
+            (Path(tmp) / 'dxg').touch()
+            self.assertEqual(launch.graphics(), [])
+            (Path(tmp) / 'lib').mkdir()
+            (Path(tmp) / 'lib/libd3d12.so').touch()
+            options = launch.graphics()
+            self.assertEqual(options[:2], ['--device', f'{tmp}/dxg'])
+            self.assertIn(f'{tmp}:{tmp}:ro', options)
+            os.environ['EASYAFK_GPU'] = 'off'
+            self.assertEqual(launch.graphics(), [])
+
+    def test_client_falls_back_to_software_rendering(self):
+        block = launch.RUN[launch.RUN.index('if [[ -n "${EASYAFK_GPU'):launch.RUN.index('profile=')]
+        script = 'eglinfo() { echo "$FOUND"; }; timeout() { shift; "$@"; }\n' + block + \
+            'echo "${GALLIUM_DRIVER:-software} ${LD_LIBRARY_PATH:-none}"'
+        for found, wanted in (('OpenGL renderer string: D3D12 (NVIDIA GeForce)', 'd3d12 /gpu'),
+                              ('OpenGL renderer string: D3D12 (Microsoft Basic Render Driver)', 'software none'),
+                              ('OpenGL renderer string: llvmpipe', 'software none'), ('', 'software none')):
+            out = launch.sp.check_output(['bash', '-euo', 'pipefail', '-c', script], text=True, env=dict(
+                os.environ, FOUND=found, EASYAFK_GPU='on', LD_LIBRARY_PATH='/gpu'))
+            self.assertEqual(out.strip(), wanted)
+
+    def test_older_clients_fall_back_to_png_frames(self):
+        asked = []
+
+        class Old:
+            def __init__(self, *_): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def settimeout(self, _): pass
+            def connect(self, _): pass
+            def sendall(self, data): asked.append(launch.json.loads(data[4:])['op'])
+            def makefile(self, _):
+                import io
+                message = 'unknown variant `frame`, expected one of' if asked[-1] == 'frame' else 'not in this test'
+                body = launch.json.dumps({'status': 'error', 'message': message}).encode()
+                return io.BytesIO(len(body).to_bytes(4, 'big') + body)
+
+        with patch.object(bridge.socket, 'socket', Old), patch.object(bridge, 'live_frames', True):
+            for _ in range(2):
+                self.assertIn('error', bridge.request({'op': 'frame'}))
+        self.assertEqual(asked, ['frame', 'screenshot', 'screenshot'])
+
     def test_windows_launcher_recognizes_the_dashboard(self):
         root = Path(__file__).resolve().parents[1]
         title = (root / 'dashboard/index.html').read_text().split('<title>')[1].split('</title>')[0]

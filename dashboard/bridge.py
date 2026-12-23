@@ -8,6 +8,8 @@ import sys
 import time
 
 previous = None
+live_frames = True  # Clients started by an older version only take PNG screenshots.
+IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff"}
 
 
 def private_swap(swaps, encrypted):
@@ -89,8 +91,11 @@ def why():
 
 
 def request(command):
+    global live_frames
     if command["op"] == "why":
         return why()
+    if command["op"] == "frame" and not live_frames:
+        command = {"op": "screenshot"}
     data = json.dumps(command).encode()
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(9)
@@ -101,23 +106,28 @@ def request(command):
             if not 0 < length <= 65536:
                 raise ValueError
             reply = json.loads(reader.read(length))
-    if reply["status"] == "screenshot":
+    if reply["status"] in ("screenshot", "frame"):
         path = Path(reply["path"])
         if (path.parent != PROFILE / "screenshots" or path.resolve() != path
-                or not re.fullmatch(r"screenshot-[0-9]+-[0-9]+[.]png", path.name)):
+                or not re.fullmatch(r"screenshot-[0-9]+-[0-9]+[.](png|jpg)", path.name)):
             raise ValueError
         try:
             with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-                png = f.read(8388609)
+                image = f.read(8388609)
         finally:
             path.unlink(missing_ok=True)
-        if len(png) != reply["bytes"] or len(png) > 8388608 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        if len(image) != reply["bytes"] or len(image) > 8388608 or not image.startswith(IMAGES[path.suffix]):
             raise ValueError
-        return png
+        box = reply.get("text_box")
+        # The text being typed travels in front of its frame, so the two always match.
+        return b"\0" + json.dumps(box).encode() + b"\n" + image if box else image
     if reply["status"] == "status":
         result = {key: reply.get(key) for key in ("mode", "fps", "state", "rss_kib", "uptime_ms", "place_id")}
         result.update(resources(), swap_free_kib=swap_free())
         return result
+    if command["op"] == "frame" and "unknown variant" in reply.get("message", ""):
+        live_frames = False
+        return request(command)
     if reply["status"] != "ok":
         return {"error": "Worker declined the request. Frames require CPU rendering."}
     return {"ok": True}

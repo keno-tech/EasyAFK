@@ -148,6 +148,9 @@ pub enum ControlRequest {
         fps: u16,
     },
     Screenshot,
+    /// The next frame as JPEG, for a live view. Several can wait at once.
+    /// Answered with [`ControlResponse::Frame`].
+    Frame,
     SendKey {
         evdev_code: i32,
         down: bool,
@@ -173,6 +176,27 @@ pub enum ControlRequest {
         submit: bool,
     },
     Shutdown,
+}
+
+/// The text box being edited in the game, in viewport pixels. Roblox leaves
+/// drawing its text to the phone's own keyboard field, so whoever shows the
+/// frame has to draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextBox {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub font_size: i32,
+    /// Roblox's `TextXAlignment`: left 0, right 1, center 2.
+    pub align: i32,
+    pub multiline: bool,
+    /// Packed ARGB.
+    pub color: u32,
+    /// Dots for a password.
+    pub text: String,
+    /// In UTF-16 units, like a browser counts.
+    pub caret: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +231,14 @@ pub enum ControlResponse {
         width: u32,
         height: u32,
         bytes: u64,
+    },
+    /// Answer to [`ControlRequest::Frame`]: an owner-only JPEG in the same
+    /// place, and the text box being edited, if any.
+    Frame {
+        path: String,
+        bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_box: Option<TextBox>,
     },
     Error {
         message: String,

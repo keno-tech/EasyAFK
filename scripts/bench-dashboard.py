@@ -11,8 +11,8 @@ def call(op, **args):
     conn.request('POST', '/api', json.dumps(dict(op=op, **args)),
                  {'Origin': 'http://127.0.0.1:8766', 'Content-Type': 'application/json', 'X-Tonic': '1'})
     response = conn.getresponse()
-    if response.getheader("Content-Type") == "image/png":
-        assert response.read().startswith(b"\x89PNG")
+    if response.getheader("Content-Type") == "image/jpeg":
+        assert response.read().startswith(b"\xff\xd8\xff")
         return
     data = json.load(response)
     assert response.status == 200 and 'error' not in data

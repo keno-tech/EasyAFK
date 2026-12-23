@@ -4115,6 +4115,49 @@ pub fn text_buffer_snapshot() -> (String, i32) {
     (buf.text.clone(), buf.caret as i32)
 }
 
+/// Text on either side of the caret that a viewer gets. Longer text is cut.
+const SHOWN_BEFORE: usize = 300;
+const SHOWN_AFTER: usize = 100;
+
+/// What a viewer may see of a field, and the caret within it. Passwords become
+/// dots here, so they never leave the process.
+fn shown_text(text: &str, caret: usize, input_type: i32) -> (String, usize) {
+    // `Enum.TextInputType`: Password and NewPassword.
+    let secret = matches!(input_type, 5 | 9);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let caret = caret.min(units.len());
+    let start = caret.saturating_sub(SHOWN_BEFORE);
+    let end = (caret + SHOWN_AFTER).min(units.len());
+    let shown = if secret {
+        "•".repeat(end - start)
+    } else {
+        String::from_utf16_lossy(&units[start..end])
+    };
+    (shown, caret - start)
+}
+
+/// The focused text box as a viewer should draw it. The engine itself leaves a
+/// focused box empty.
+pub fn visible_text_box() -> Option<tonic_core::ipc::TextBox> {
+    tonic_linker_sys::game_activity::focused_textbox()?;
+    let info = tonic_linker_sys::game_activity::focused_textbox_info()?;
+    let (text, caret) = text_buffer_snapshot();
+    let caret = usize::try_from(caret).unwrap_or(0);
+    let (text, caret) = shown_text(&text, caret, info.text_input_type);
+    Some(tonic_core::ipc::TextBox {
+        x: info.x.round() as i32,
+        y: info.y.round() as i32,
+        width: info.width.round() as i32,
+        height: info.height.round() as i32,
+        font_size: info.font_size.round() as i32,
+        align: info.x_alignment,
+        multiline: info.multiline != 0,
+        color: info.text_color as u32,
+        text,
+        caret,
+    })
+}
+
 /// The same reading, taken without touching anything.
 ///
 /// [`text_buffer_snapshot`] reseeds from the engine before it answers, which is
@@ -4545,6 +4588,23 @@ mod tests {
 
     /// Serializes tests that mutate the process-global focused-textbox state.
     static FOCUS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_viewer_never_sees_a_password() {
+        assert_eq!(shown_text("héllo 안녕", 8, 0), ("héllo 안녕".into(), 8));
+        for input_type in [5, 9] {
+            assert_eq!(shown_text("hunter2", 3, input_type), ("•••••••".into(), 3));
+        }
+    }
+
+    #[test]
+    fn a_viewer_gets_the_text_around_the_caret() {
+        let long = "a".repeat(1000) + "é" + &"b".repeat(1000);
+        let (text, caret) = shown_text(&long, 1001, 0);
+        assert_eq!((text.encode_utf16().count(), caret), (400, 300));
+        assert!(text[..caret + 1].ends_with('é') && text.ends_with('b'));
+        assert_eq!(shown_text("ab", 99, 0), ("ab".into(), 2));
+    }
 
     /// `devctl text` with no box focused must still release every key it
     /// pressed. It used to skip the release, leaving the key in `KEYS_HELD`.

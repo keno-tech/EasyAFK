@@ -64,6 +64,10 @@ Stop if Roblox declines the session. See the main README for account risks.
   distributions, until WSL restarts. With less than 19 GiB free, clients still run
   but parking limits only CPU. See [Park idle clients](../README.md#park-idle-clients).
 
+- Clients draw on the graphics card through WSL when Windows offers one, and in
+  software otherwise. Each client keeps some graphics memory until it closes,
+  also in Saver.
+
 ## Troubleshooting and removal
 
 **"Virtualization is turned off in this PC's BIOS"** means Windows cannot start

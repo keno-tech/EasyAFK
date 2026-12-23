@@ -2,7 +2,8 @@
 
 const LIST_INTERVAL_MS = 3000;
 const REQUEST_TIMEOUT_MS = 13000; // Longer than the server's own worker timeout.
-const CONTROL_FRAME_MS = 1000 / 30;
+const CONTROL_FRAME_MS = 1000 / 60;
+const FRAME_STREAMS = 2; // While steering, ask for the next frame before the last one arrives. Matches server.py.
 const FOCUS_FRAME_MS = 2000;
 const TILE_FRAME_MS = 6000;
 const TILE_TICK_MS = 1000;
@@ -12,26 +13,35 @@ const WHEEL_STEP = 40;
 const FEATURED_GAMES = 8;
 const VIEWPORT = Object.freeze({ width: 1280, height: 720 });
 const SAVER = Object.freeze({ mode: 'minimal', fps: 1 });
-const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 15 });
+const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 60 });
+const FOLLOW = Object.freeze({ mode: 'cpu-render', fps: 15 });
 const PREVIEW = Object.freeze({ mode: 'cpu-render', fps: 5 });
 const SYNC_FRAME_MS = 1000; // The accounts following along. The one being steered updates much faster.
 const COMMAND = './scripts/check-place --dashboard PLACE_ID';
 
 // Browser KeyboardEvent.code -> Linux evdev code.
-const KEYS = Object.freeze({
-  KeyW: { code: 17, label: 'W' },
-  KeyA: { code: 30, label: 'A' },
-  KeyS: { code: 31, label: 'S' },
-  KeyD: { code: 32, label: 'D' },
-  Space: { code: 57, label: 'Space' },
-});
+// Each line is a run of consecutive evdev codes. Ctrl, Alt and Command stay with the browser: Ctrl+W closes the tab.
+const KEYS = Object.freeze(Object.fromEntries([
+  [2, 'Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab'],
+  [16, 'KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter'],
+  [30, 'KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote ShiftLeft Backslash'],
+  [44, 'KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight'],
+  [57, 'Space'],
+  [2, 'Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 Numpad8 Numpad9 Numpad0'],
+  [28, 'NumpadEnter'],
+  [102, 'Home ArrowUp PageUp ArrowLeft ArrowRight End ArrowDown PageDown Insert Delete'],
+].flatMap(([first, names]) => names.split(' ').map((name, index) => [
+  name, { code: first + index, label: name.replace(/^(Key|Digit|Numpad|Arrow)(?=.)/, '') }]))));
+const SHIFT = 1; // Android's names for the keys that change a letter.
+const CAPS_LOCK = 0x100000;
+const MAX_TEXT = 500; // Characters in one message.
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
 const tileViews = new Map();   // id -> tile elements
 const frames = new Map();      // id -> { src, at }
 const frameErrors = new Map(); // id -> { message, at }
-const framesInFlight = new Set();
+const framesInFlight = new Map(); // id -> requests on their way
 const visibleTiles = new Set();
 const busy = new Set();        // ids with a tune or shutdown in progress
 const accountViews = new Map(); // account label -> row elements
@@ -74,8 +84,11 @@ async function api(body, options = {}) {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ...options,
   });
-  if (body.op === 'frame' && response.ok && response.headers.get('Content-Type') === 'image/png') {
-    return response.blob();
+  if (body.op === 'frame' && response.ok && response.headers.get('Content-Type')?.startsWith('image/')) {
+    const image = await response.blob();
+    const box = response.headers.get('X-Text-Box');
+    if (box) image.textBox = JSON.parse(decodeURIComponent(box));
+    return image;
   }
   const data = await response.json().catch(() => null);
   if (data && data.error) throw new Error(String(data.error));
@@ -466,9 +479,9 @@ const syncTargets = () => (state.sync ? state.clients
   .filter((client) => client.id !== state.selectedId && canSync(client) && !state.syncOff.has(client.id))
   .map((client) => client.id) : []);
 
-/** Rendering costs about one core per client at 15 FPS, so larger groups follow at a lower rate. */
+/** Only the client on screen runs at full speed. Without a graphics card, 15 FPS already costs about one core. */
 function followSettings(count) {
-  if (count <= 4) return MANUAL;
+  if (count <= 4) return FOLLOW;
   return { mode: 'cpu-render', fps: count <= 8 ? 8 : 5 };
 }
 
@@ -715,20 +728,27 @@ function setView(view) {
 
 /* ---------- Previews: focused client on its own loop, tiles one at a time ---------- */
 
-async function fetchFrame(id) {
-  if (framesInFlight.has(id)) return;
-  framesInFlight.add(id);
+let frameOrder = 0;
+
+async function fetchFrame(id, streams = 1) {
+  const waiting = framesInFlight.get(id) || 0;
+  if (waiting >= streams) return;
+  framesInFlight.set(id, waiting + 1);
+  const order = ++frameOrder;
   try {
     const data = await api({ op: 'frame', id });
     if (!(data instanceof Blob) || !data.size) throw new Error('No frame returned');
     if (!findClient(id)) return;
+    if (order < frames.get(id)?.order) return; // A newer one overtook it.
     if (frames.has(id)) URL.revokeObjectURL(frames.get(id).src);
-    frames.set(id, { src: URL.createObjectURL(data), at: Date.now() });
+    frames.set(id, { src: URL.createObjectURL(data), blob: data, order, at: Date.now() });
     frameErrors.delete(id);
   } catch (error) {
     frameErrors.set(id, { message: errorText(error), at: Date.now() });
   } finally {
-    framesInFlight.delete(id);
+    const left = framesInFlight.get(id) - 1;
+    if (left) framesInFlight.set(id, left);
+    else framesInFlight.delete(id);
     const client = findClient(id);
     if (client) renderTile(client);
     if (client && id === state.selectedId) renderStage(client);
@@ -736,26 +756,56 @@ async function fetchFrame(id) {
   }
 }
 
-let focusTimer = 0;
+/* The picture on the stage is decoded off the main thread, so a fast view never blocks input. */
+let picture = { id: null, asked: 0, shown: 0, times: [] }; // Orders of the newest frame decoded and drawn
+
+async function paintStage(id, frame) {
+  if (picture.id !== id) picture = { id, asked: 0, shown: 0, times: [] };
+  const mine = picture;
+  if (frame.order <= mine.asked) return;
+  mine.asked = frame.order;
+  try {
+    const bitmap = await createImageBitmap(frame.blob);
+    if (mine !== picture || frame.order < mine.shown) return bitmap.close();
+    mine.shown = frame.order;
+    const canvas = $('stage-image');
+    // The drawing itself never changes the canvas's own shape.
+    if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
+    if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
+    canvas.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
+    const now = performance.now();
+    mine.times = [...mine.times.filter((at) => now - at < 1000), now];
+  } catch {
+    // A damaged frame. The next one replaces it.
+  }
+}
+
+const focusTimers = [];
 let focusRun = 0;
 
 function wakeFocusLoop() {
-  clearTimeout(focusTimer);
   focusRun += 1;
-  focusTimer = setTimeout(focusStep, 0, focusRun);
+  for (let stream = 0; stream < FRAME_STREAMS; stream += 1) {
+    clearTimeout(focusTimers[stream]);
+    focusTimers[stream] = setTimeout(focusStep, stream * CONTROL_FRAME_MS, focusRun, stream);
+  }
 }
 
-async function focusStep(run) {
+async function focusStep(run, stream) {
   const client = selected();
   if (document.hidden || state.view !== 'focus' || !client || !isRendering(client)) return;
+  const steering = () => state.control && !frameErrors.has(client.id);
+  // Clients started by an older version send PNG, one at a time.
+  const streams = () => (frames.get(client.id)?.blob.type === 'image/jpeg' ? FRAME_STREAMS : 1);
   const started = performance.now();
-  await fetchFrame(client.id);
+  const needed = !stream || (steering() && stream < streams());
+  if (needed) await fetchFrame(client.id, streams());
   if (run !== focusRun) return;
-  const interval = state.control && !frameErrors.has(client.id)
-    ? Math.max(CONTROL_FRAME_MS, 1000 / client.fps) : FOCUS_FRAME_MS;
-  // Always leave a gap so a slow capture never runs back to back.
-  const delay = Math.max(5, interval - (performance.now() - started));
-  focusTimer = setTimeout(focusStep, delay, run);
+  let interval = FOCUS_FRAME_MS;
+  if (steering()) interval = needed ? Math.max(CONTROL_FRAME_MS, 1000 / client.fps) * streams() : 250;
+  // Leave a gap so a slow capture never runs back to back.
+  const delay = Math.max(1, interval - (performance.now() - started));
+  focusTimers[stream] = setTimeout(focusStep, delay, run, stream);
 }
 
 let syncTimer = 0;
@@ -1259,9 +1309,39 @@ function renderTile(client) {
   const action = rendering ? 'Turn preview off' : 'Turn preview on';
   view.toggle.setAttribute('aria-pressed', String(rendering));
   view.toggle.setAttribute('aria-label', `${client.name}: preview`);
-  view.toggle.title = `${action} (${rendering ? 'Saver, 1' : 'CPU render, 5'} FPS)`;
+  view.toggle.title = `${action} (${rendering ? 'Saver, 1' : 'Render, 5'} FPS)`;
   view.toggle.disabled = busy.has(client.id);
   view.use.setAttribute('href', rendering ? '#i-eye' : '#i-eye-off');
+}
+
+/** Roblox leaves the text of the box being typed in to the phone's keyboard, so draw it here. */
+function renderTextBox(box) {
+  const node = $('game-text');
+  node.hidden = !box;
+  if (!box) return;
+  const percent = (value, size) => `${(value / size) * 100}%`;
+  Object.assign(node.style, {
+    left: percent(box.x, VIEWPORT.width), top: percent(box.y, VIEWPORT.height),
+    width: percent(box.width, VIEWPORT.width), height: percent(box.height, VIEWPORT.height),
+    fontSize: `${(box.font_size / VIEWPORT.width) * 100}cqw`,
+    color: `#${(box.color & 0xffffff).toString(16).padStart(6, '0')}`,
+    textAlign: ['left', 'right', 'center'][box.align] || 'left',
+  });
+  node.dataset.multiline = String(box.multiline);
+  const [before, caret, after] = node.children;
+  setText(before, box.text.slice(0, box.caret));
+  setText(after, box.text.slice(box.caret));
+  node.scrollLeft = Math.max(0, caret.offsetLeft - node.clientWidth + 4); // Keep the caret in view.
+  node.scrollTop = Math.max(0, caret.offsetTop + caret.offsetHeight - node.clientHeight);
+}
+
+let rate = { at: 0, text: '' };
+
+/** Frames shown per second. Changes once a second, so it stays readable. */
+function liveRate() {
+  const now = performance.now();
+  if (now - rate.at >= 1000) rate = { at: now, text: `${picture.times.filter((at) => now - at < 1000).length} FPS on screen` };
+  return rate.text;
 }
 
 function renderStage(client) {
@@ -1269,13 +1349,14 @@ function renderStage(client) {
   const failure = frameErrors.get(client.id);
   const rendering = isRendering(client);
   const image = $('stage-image');
-  if (frame && image.src !== frame.src) image.src = frame.src;
+  if (frame) paintStage(client.id, frame);
   image.hidden = !frame;
-  image.alt = `Latest frame from ${client.name}`;
+  image.setAttribute('aria-label', `Latest frame from ${client.name}`);
   image.dataset.demo = String(Boolean(client.demo));
   image.dataset.stale = String(!rendering);
   $('stage-pattern').hidden = !client.demo || !frame;
   setText($('pattern-name'), client.name);
+  renderTextBox(rendering && state.control ? frame?.blob.textBox : null);
 
   $('stage-empty').hidden = Boolean(frame);
   if (!frame && rendering) {
@@ -1290,6 +1371,7 @@ function renderStage(client) {
   let frameStatus = '';
   if (frame && !rendering) frameStatus = `Preview off. Last frame ${formatTime(frame.at)}`;
   else if (frame && failure) frameStatus = `Preview failed: ${failure.message}. Last frame ${formatTime(frame.at)}`;
+  else if (frame && state.control) frameStatus = liveRate();
   else if (frame) frameStatus = `Frame ${formatTime(frame.at)}`;
   setText($('frame-status'), frameStatus);
   renderInput();
@@ -1302,9 +1384,10 @@ function renderInput() {
   status.dataset.live = String(live);
   const many = state.control ? state.control.ids.length : 0;
   let text = 'View only';
-  if (live) text = state.lastInput || `${many > 1 ? `Controlling ${many} accounts · ` : ''}Mouse · WASD · Space · Esc to release`;
+  if (live) text = state.lastInput || `${many > 1 ? `Controlling ${many} accounts · ` : ''}Mouse · Keyboard · Esc to release`;
   else if (state.control) text = 'Paused · Click preview to resume';
   setText(status, text);
+  $('type-text').disabled = $('type-send').disabled = !state.control;
   for (const button of $('keypad').children) {
     button.disabled = !state.control;
     button.dataset.held = String(heldKeys.has(button.dataset.key));
@@ -1314,7 +1397,7 @@ function renderInput() {
 function renderPanels(client) {
   const working = busy.has(client.id);
   const place = clientPlace(client);
-  const mode = isRendering(client) ? 'CPU render' : 'Minimal';
+  const mode = isRendering(client) ? 'Render' : 'Minimal';
   setArt($('focus-art'), place);
   setArt($('stage-art'), place);
   setText($('focus-game'), [place && gameName(place),
@@ -1357,6 +1440,7 @@ function renderPanels(client) {
 /* ---------- Manual input: ordered queue, always addressed to state.control.ids ---------- */
 
 const heldKeys = new Set();
+let modifiers = 0;
 let mouseHeld = false;
 let pointer = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
 let inputQueue = [];
@@ -1417,7 +1501,19 @@ function noteBehind(ids) {
 const mouseBody = (action, button = 0, wheel = 0) => ({
   op: 'send_mouse', action, x: pointer.x, y: pointer.y, button, wheel,
 });
-const keyBody = (key, down) => ({ op: 'send_key', evdev_code: KEYS[key].code, down });
+const keyBody = (key, down) => ({ op: 'send_key', evdev_code: KEYS[key].code, down, modifiers });
+
+function noteModifiers(event) {
+  modifiers = (event.shiftKey ? SHIFT : 0) | (event.getModifierState('CapsLock') ? CAPS_LOCK : 0);
+}
+
+/** Type into the text box that is selected in the game. Any language works here. */
+function sendText(text, submit) {
+  if (!state.control || !text) return;
+  const characters = [...text.replaceAll('\0', '')];
+  if (characters.length > MAX_TEXT) toast(`Only the first ${MAX_TEXT} characters were sent`, 'bad');
+  sendInput({ op: 'send_text', text: characters.slice(0, MAX_TEXT).join(''), submit }, 'Text');
+}
 
 function pressKey(key) {
   if (!state.control || heldKeys.has(key)) return;
@@ -1557,9 +1653,22 @@ stage.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') return stopControl();
   if (!Object.hasOwn(KEYS, event.code) || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
+  noteModifiers(event);
   if (!event.repeat) pressKey(event.code);
+  else if (event.code === 'Backspace') sendInput(keyBody(event.code, true)); // Holding it clears a text box.
+});
+stage.addEventListener('paste', (event) => {
+  if (!inputLive()) return;
+  event.preventDefault();
+  sendText(event.clipboardData.getData('text/plain'), false);
+});
+$('type-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  sendText($('type-text').value, true);
+  $('type-text').value = '';
 });
 window.addEventListener('keyup', (event) => {
+  noteModifiers(event);
   releaseKey(event.code);
   // macOS drops keyup for letters held together with Command.
   if (event.key === 'Meta') for (const key of [...heldKeys]) releaseKey(key);
@@ -1591,7 +1700,7 @@ for (const button of $('keypad').children) {
 function toggleControl() {
   const client = selected();
   if (state.control) stopControl();
-  else if (client) takeControl(isRendering(client) && client.fps >= 15 ? { mode: client.mode, fps: client.fps } : MANUAL);
+  else if (client) takeControl(MANUAL);
 }
 $('control').addEventListener('click', toggleControl);
 $('start-all').addEventListener('click', startAll);

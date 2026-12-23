@@ -149,6 +149,50 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.fleet.handle(dict(MOVE, x=1, id=LEAD, ids=[LEAD]))
 
+    def test_text_reaches_every_client_in_order_with_keys(self):
+        shift = 1
+        for body in (dict(op="send_key", evdev_code=53, down=True), dict(op="send_key", evdev_code=53, down=False),
+                     dict(op="send_text", text="안녕 all", submit=True),
+                     dict(op="send_key", evdev_code=30, down=True, modifiers=shift)):
+            self.assertEqual(self.fleet.handle(dict(body, ids=[LEAD, SECOND]))["failed"], [])
+        self.assertEqual(self.got[LEAD], self.got[SECOND])
+        self.assertEqual(self.got[LEAD][2], dict(op="send_text", text="안녕 all", submit=True))
+        self.assertEqual([c.get("modifiers") for c in self.got[LEAD]], [0, 0, None, shift])
+
+    def test_text_and_modifier_limits(self):
+        key = dict(op="send_key", evdev_code=30, down=True, id=LEAD)
+        for body in (dict(op="send_text", text=""), dict(op="send_text", text="a\0b"), dict(op="send_text", text=5),
+                     dict(op="send_text", text="x" * (server.MAX_TEXT + 1)), dict(op="send_text", text="\ud800"),
+                     dict(op="send_text", text="x", submit=1), dict(key, modifiers=2), dict(key, modifiers=-1),
+                     dict(key, modifiers=True)):
+            with self.assertRaises(ValueError):
+                self.fleet.handle(dict(body, id=LEAD))
+        self.assertEqual(self.got[LEAD], [])
+
+    def test_two_frames_can_be_on_their_way_at_once(self):
+        worker = self.fleet.workers[LEAD]
+        both, used = threading.Barrier(2, timeout=5), []
+        for index, stream in enumerate(worker.frames):
+            def call(cmd, index=index, stream=stream):
+                with stream.lock:
+                    used.append(index)
+                    both.wait()
+                    return b"\xff\xd8\xff"
+            stream.call = call
+        first = self.fleet.pool.submit(self.fleet.handle, dict(op="frame", id=LEAD))
+        while not used:
+            time.sleep(.01)
+        self.assertEqual(self.fleet.handle(dict(op="frame", id=LEAD)), first.result(5))
+        self.assertEqual(sorted(used), [0, 1])
+
+    def test_text_being_typed_arrives_with_its_frame(self):
+        image, box = b"\xff\xd8\xff picture\nwith a line break", {"text": "안녕\n", "caret": 2}
+        frame = server.Frame.read(b"\0" + server.json.dumps(box).encode() + b"\n" + image)
+        self.assertEqual((bytes(frame), frame.text_box), (image, box))
+        plain = server.Frame.read(image)
+        self.assertEqual((bytes(plain), plain.text_box), (image, None))
+        self.assertIsNone(server.Frame.read(b'{"error": "x"}'))
+
     def test_single_client_still_works(self):
         self.assertEqual(self.fleet.handle(dict(MOVE, x=1, id=LEAD)), {"ok": True})
         self.assertIn("error", self.fleet.handle(dict(MOVE, x=1, id="d" * 64)))

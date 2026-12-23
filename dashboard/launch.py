@@ -114,6 +114,12 @@ def local():
 
 RUN = """
 umask 077
+# Use the graphics card only if it answers. Otherwise render in software, as without one.
+if [[ -n "${EASYAFK_GPU:-}" ]]; then
+    export GALLIUM_DRIVER=d3d12
+    found=$(timeout 20 eglinfo -B -p surfaceless 2>/dev/null || true)
+    if [[ $found != *"D3D12 ("* || $found == *"Basic Render"* ]]; then unset GALLIUM_DRIVER LD_LIBRARY_PATH; fi
+fi
 profile=/tmp/.local/share/tonic/profiles/test
 mkdir -p /tmp/.cache/tonic "$profile/data" "$profile/run"
 ln -s /shared/assets /tmp/.cache/tonic/assets
@@ -153,6 +159,17 @@ for root, dirs, files, parent in os.fwalk('/var/tmp', follow_symlinks=False):
         except OSError:
             continue
 """
+
+WSL_GPU, WSL_DRIVERS = Path("/dev/dxg"), Path("/usr/lib/wsl")
+
+
+def graphics():
+    """Docker options that let a client draw on the Windows graphics card, or none without one."""
+    if os.getenv("EASYAFK_GPU") == "off" or not (WSL_GPU.exists() and (WSL_DRIVERS / "lib/libd3d12.so").exists()):
+        return []
+    return ["--device", str(WSL_GPU), "-v", f"{WSL_DRIVERS}:{WSL_DRIVERS}:ro",
+            "-e", f"LD_LIBRARY_PATH={WSL_DRIVERS}/lib", "-e", "EASYAFK_GPU=on"]
+
 
 # Leave room for OS, VM and existing clients. Serialize until the previous join settles.
 RESERVE_MIB = 1024
@@ -271,7 +288,7 @@ def launch(image, state, place, *, dialog=False, account=None):
                    "--label", "tonic.account=" + os.getenv("TONIC_ACCOUNT_LABEL", ""),
                    "--memory=2g", "--memory-swap=2g", "--mount",
                    f"type=volume,src={volume},dst=/shared,readonly", "-v", "/var/tmp",
-                   "-e", "MALLOC_ARENA_MAX=2", "-e", "MALLOC_TRIM_THRESHOLD_=131072",
+                   "-e", "MALLOC_ARENA_MAX=2", "-e", "MALLOC_TRIM_THRESHOLD_=131072", *graphics(),
                    "-i", image, "bash", "-euo", "pipefail", "-c", RUN, "tonic", place]
             proc = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
             proc.stdin.write(session.encode() + b"\n")

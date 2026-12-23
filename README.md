@@ -7,8 +7,8 @@ multi-process test. The Android game engine is proprietary and is not bundled.
 
 ## Windows launcher
 
-[Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.1.0-windows.1/EasyAFKSetup.exe)
-or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.1.0-windows.1).
+[Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.3.0-windows.1/EasyAFKSetup.exe)
+or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.3.0-windows.1).
 This preview is unsigned.
 
 [Windows setup and build instructions](windows/README.md) cover the
@@ -165,10 +165,21 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
 - Clients start with CPU rendering at 5 FPS. Confirmation of the requested
   place switches them to **Saver** at 1 FPS unless you changed the settings.
   The eye button can keep a chosen client rendering for previews.
-- **Manual** requests 15 FPS. Click the preview and use WASD, Space, left
-  click and wheel. Esc, releasing control, changing clients or hiding the
+- **Manual** requests 60 FPS. Click the preview and use the mouse and keyboard.
+  Letters, digits, punctuation, Shift, Tab, Enter, Backspace and the arrow and
+  navigation keys all go to the game. Ctrl, Alt and Command stay with the
+  browser. Esc, releasing control, changing clients or hiding the
   tab returns a controlled client to Saver. Custom targets range from 1 to
   60 FPS. The last preview stays visible with a timestamp in Saver.
+- **To type in a game**, select its chat or text box in the preview and type. The
+  field below the preview sends a whole message in any language and presses Enter.
+  Pasting into the preview types the text without pressing Enter. Roblox does not
+  draw the text of a selected box, so the dashboard does. Passwords appear as dots.
+- **On Windows with a graphics card**, clients draw on it through WSL. Without one,
+  or if it does not answer, they render in software on one CPU core as before. In
+  software 60 FPS is a limit, not a promise. Start EasyAFK with
+  `EASYAFK_GPU=off` in the Linux environment to always use software. A client
+  picks its renderer when it starts.
 - **Start all** in the overview starts every signed-in saved account, one after
   another. Keep the page open until it finishes. The button becomes **Stop
   starting** meanwhile. One failed account is skipped. Two in a row stop the
@@ -180,9 +191,9 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   Clients get the same screen position and keys at nearly the same moment. A
   slow one shows **Catching up** and applies its input in order. Characters
   only stay together if they start in the same spot with the same camera.
-  The client in the main view runs at 15 FPS. The others run at 15 in groups
+  The client in the main view runs at 60 FPS. The others run at 15 in groups
   of up to four, 8 in groups of up to eight and 5 beyond that.
-- Manual previews request up to 30 snapshots per second, bounded by the
+- Manual previews request up to 60 JPEG frames per second, bounded by the
   target and capture time. Input uses a separate connection. The backing
   surface remains allocated for live switching.
 - Every client **stays in its game**. Roblox disconnects a player after 20 minutes

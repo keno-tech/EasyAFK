@@ -23,7 +23,7 @@ use tonic_core::ipc::{
     read_frame, validate_launch_field, validate_send_key, validate_send_mouse, validate_send_text,
     write_frame, ControlRequest, ControlResponse, GraphicsMode,
 };
-use tonic_core::png;
+use tonic_core::{jpeg, png};
 
 const PROXY_ENV_VARS: [&str; 7] = [
     "TONIC_PROXY",
@@ -425,7 +425,7 @@ fn handle_connection(mut stream: UnixStream, shared: &Shared, deadline: Instant)
                     (ControlResponse::Ok { mode: target, pid }, false)
                 }
             }
-            ControlRequest::Screenshot => {
+            ControlRequest::Screenshot | ControlRequest::Frame => {
                 if shared.mode() != GraphicsMode::CpuRender {
                     (
                         ControlResponse::Error {
@@ -434,7 +434,18 @@ fn handle_connection(mut stream: UnixStream, shared: &Shared, deadline: Instant)
                         false,
                     )
                 } else {
-                    match save_stub_screenshot(&shared.profile_dir) {
+                    match save_stub_screenshot(
+                        &shared.profile_dir,
+                        matches!(request, ControlRequest::Frame),
+                    ) {
+                        Ok((path, _, _, bytes)) if matches!(request, ControlRequest::Frame) => (
+                            ControlResponse::Frame {
+                                path,
+                                bytes,
+                                text_box: None,
+                            },
+                            false,
+                        ),
                         Ok((path, width, height, bytes)) => (
                             ControlResponse::Screenshot {
                                 path,
@@ -626,7 +637,7 @@ fn proxy_report(proxy: &str) -> ProxyVarReport {
 
 static STUB_SCREENSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn save_stub_screenshot(profile_dir: &Path) -> Result<(String, u32, u32, u64), String> {
+fn save_stub_screenshot(profile_dir: &Path, live: bool) -> Result<(String, u32, u32, u64), String> {
     let dir = profile_dir.join("screenshots");
     match std::fs::symlink_metadata(&dir) {
         Ok(meta) => {
@@ -657,14 +668,19 @@ fn save_stub_screenshot(profile_dir: &Path) -> Result<(String, u32, u32, u64), S
             rgba.extend_from_slice(&[(x * 32) as u8, (y * 40) as u8, 0x80, 0xff]);
         }
     }
-    let encoded = png::encode_rgba_png(WIDTH, HEIGHT, &rgba)?;
+    let (encoded, extension) = if live {
+        let image = jpeg::encode_bottom_up_rgba_jpeg(WIDTH, HEIGHT, &rgba, jpeg::LIVE_QUALITY)?;
+        (image, "jpg")
+    } else {
+        (png::encode_rgba_png(WIDTH, HEIGHT, &rgba)?, "png")
+    };
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     for _ in 0..100 {
         let seq = STUB_SCREENSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("screenshot-{millis}-{seq:04}.png"));
+        let path = dir.join(format!("screenshot-{millis}-{seq:04}.{extension}"));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
