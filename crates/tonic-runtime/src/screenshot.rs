@@ -3,17 +3,17 @@
 //! The control-socket thread never touches GL: it posts a capture request to a
 //! process-global slot and waits on a bounded channel. The next native
 //! `eglSwapBuffers` on the render thread invokes the registered callback, which
-//! reads the bound default framebuffer, flips GL's bottom-up rows, encodes PNG
-//! with zlib, and writes the image owner-only under `<profile>/screenshots/`.
+//! reads the bound framebuffer. The requesting thread encodes and saves the PNG.
 
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tonic_linker_sys::headless::HeadlessFrame;
 
 use tonic_core::png;
 
@@ -27,8 +27,7 @@ pub struct ScreenshotInfo {
 }
 
 struct PendingCapture {
-    directory: PathBuf,
-    reply: SyncSender<Result<ScreenshotInfo, String>>,
+    reply: SyncSender<Result<HeadlessFrame, String>>,
 }
 
 static PENDING: OnceLock<Mutex<Option<PendingCapture>>> = OnceLock::new();
@@ -49,14 +48,11 @@ pub fn request_capture(profile_dir: &Path, timeout: Duration) -> Result<Screensh
         if slot.is_some() || CAPTURE_ACTIVE.load(Ordering::Acquire) {
             return Err("a screenshot capture is already in progress".into());
         }
-        *slot = Some(PendingCapture {
-            directory,
-            reply: tx,
-        });
+        *slot = Some(PendingCapture { reply: tx });
         CAPTURE_ACTIVE.store(true, Ordering::Release);
     }
     match rx.recv_timeout(timeout) {
-        Ok(result) => result,
+        Ok(result) => save_frame(&directory, result?),
         Err(RecvTimeoutError::Timeout) => {
             let mut slot = pending_slot().lock().unwrap_or_else(|e| e.into_inner());
             if slot.take().is_some() {
@@ -87,17 +83,15 @@ pub fn service_pending() {
         CAPTURE_ACTIVE.store(false, Ordering::Release);
         return;
     };
-    let result = capture_now(&pending.directory);
+    let result = tonic_linker_sys::headless::read_current_frame_rgba();
     CAPTURE_ACTIVE.store(false, Ordering::Release);
     let _ = pending.reply.send(result);
 }
 
-fn capture_now(directory: &Path) -> Result<ScreenshotInfo, String> {
-    let frame = tonic_linker_sys::headless::read_current_frame_rgba()?;
+fn save_frame(directory: &Path, frame: HeadlessFrame) -> Result<ScreenshotInfo, String> {
     let width = usize::try_from(frame.width).map_err(|_| "invalid frame width".to_string())?;
     let height = usize::try_from(frame.height).map_err(|_| "invalid frame height".to_string())?;
-    let top_down = png::flip_vertical_rgba(width, height, &frame.rgba)?;
-    let encoded = png::encode_rgba_png(width, height, &top_down)?;
+    let encoded = png::encode_bottom_up_rgba_png(width, height, &frame.rgba)?;
     save_screenshot(directory, &encoded, frame.width, frame.height)
 }
 
@@ -184,7 +178,10 @@ fn save_screenshot(
 /// Capture the currently bound frame synchronously on the calling render
 /// thread. Exposed for tests and render-thread diagnostics.
 pub fn capture_current_frame_to_dir(directory: &Path) -> Result<ScreenshotInfo, String> {
-    capture_now(directory)
+    save_frame(
+        directory,
+        tonic_linker_sys::headless::read_current_frame_rgba()?,
+    )
 }
 
 /// Register the native swap callback that services pending screenshots.
@@ -205,6 +202,7 @@ pub fn has_pending() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::time::Instant;
 
     fn scratch(tag: &str) -> PathBuf {

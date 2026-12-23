@@ -203,6 +203,17 @@ extern "C" fn on_app_ready(_state: *const std::ffi::c_char) {
     APP_READY.store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// Only report lifecycle flags, never the armed link or its parameters.
+pub(crate) fn report_progress() {
+    use std::sync::atomic::Ordering::Acquire;
+    println!(
+        "[progress] ready={} signed_in={} launch_received={}",
+        APP_READY.load(Acquire),
+        SIGNED_IN.load(Acquire),
+        crate::game_launch::arrived()
+    );
+}
+
 fn arm(lib: tonic_linker_sys::Library, url: &JoinUrl, stage: Stage) {
     *ARMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((lib, url.clone(), stage));
     tonic_linker_sys::game_activity::app_ready_set_sink(Some(on_app_ready));

@@ -2,8 +2,16 @@
 # One foreground local check. Never accept credentials as arguments.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mode=minimal
+if [[ ${1:-} == --dashboard ]]; then
+    mode=dashboard
+    shift
+elif [[ ${1:-} == --cpu-render ]]; then
+    mode=cpu-render
+    shift
+fi
 if [[ $# != 1 || ! $1 =~ ^[1-9][0-9]{0,18}$ && $1 != --check ]]; then
-    echo 'Usage: scripts/check-place <numeric-place-id> | --check' >&2
+    echo 'Usage: scripts/check-place [--cpu-render|--dashboard] <numeric-place-id> | --check' >&2
     exit 2
 fi
 if [[ $1 != --check && ( ! -t 0 || ! -t 1 ) ]]; then
@@ -30,8 +38,26 @@ if [[ $1 == --check ]]; then
     echo 'Offline checks passed. No account used.'
     exit
 fi
+if [[ "$mode" == dashboard ]]; then
+    opts+=(--label tonic.dashboard=local)
+    echo "Attached to the local dashboard. Keep this terminal open for up to one hour."
+elif [[ "$mode" == cpu-render ]]; then
+    opts+=(--label tonic.check-place.preview=1)
+    echo "While the join check runs, use ./scripts/view-place in another terminal for a private snapshot."
+fi
 docker run "${opts[@]}" -it "$image" bash -euo pipefail -c '
     umask 077
+    graphics=(--graphics-mode "$2")
+    seconds=120
+    if [[ "$2" == dashboard ]]; then
+        # Allocate a full-size surface once so Saver can return to manual rendering.
+        graphics=(--graphics-mode cpu-render --fps 5 --llvmpipe-threads 1 --malloc-arena-max 2)
+        seconds=3600
+    elif [[ "$2" == cpu-render ]]; then
+        # Keep the same CPU settings as minimal while enabling full frames.
+        graphics+=(--llvmpipe-threads 1 --malloc-arena-max 2 --skip-draws off --no-skip-swaps)
+    fi
+    echo "Graphics mode: $2"
     echo "One headless test of place $1. This contacts APKPure and Roblox."
     echo "Fetching a fresh APK and checking its signer before sign-in..."
     timeout 300 /bin-check/runtime fetch-apk --dest /tmp/install >fetch.log 2>&1 ||
@@ -42,20 +68,133 @@ docker run "${opts[@]}" -it "$image" bash -euo pipefail -c '
     printf "Test account session value only (hidden, Ctrl-C cancels): "
     IFS= read -rs session
     echo
-    [[ -n "$session" ]] || exit 2
+    [[ -n "$session" ]] || { echo "No input received."; exit 2; }
+    if [[ "$session" == .ROBLOSECURITY=* || "$session" == *[[:space:]]* || "$session" == *";"* || "$session" == *","* ]]; then
+        echo "Expected only the session value, without a name, spaces or cookie attributes."
+        exit 2
+    fi
+    echo "Input received. Authentication has not been checked yet."
     run_once() {
-        printf "%s\\n" "$session" | timeout -k 5 150 /bin-check/runtime \
-            --apk "$apk" --lib-dir "$lib" --profile test --cookie-stdin \
-            --join-url "roblox://experiences/start?placeId=$1" --run 90
+        printf "%s\\n" "$session" | timeout -k 5 "$((seconds+45))" /bin-check/runtime \
+            --apk "$apk" --lib-dir "$lib" --profile test --cookie-stdin "${graphics[@]}" \
+            --join-url "roblox://experiences/start?placeId=$1" --run "$seconds"
     }
-    echo "Checking for a join event. No game window will open."
+    echo "Checking for a join event for up to $seconds seconds after startup. No game window will open."
     status=0
     run_once "$1" >run.log 2>&1 || status=$?
     unset session
-    if grep -Fq "[game] joined place $1 (" run.log; then
+    # Only print fixed messages and narrowly matched numeric return codes. Never echo raw account, server or engine data.
+    if grep -aFq "[identity] authenticated lookup: set_cookie=" run.log; then
+        echo "Account lookup succeeded."
+    elif grep -aFq "[identity] authenticated lookup failed:" run.log; then
+        echo "Account lookup failed. The session or connection could not be verified."
+    else
+        echo "No account lookup result recorded."
+    fi
+    if grep -aFq "[game] joined place $1 (" run.log; then
         echo "Client reported joining place $1. Runtime exit status $status."
         exit "$status"
     fi
+    version=$(sed -nE "s/^\\[engine\\] version ([0-9]{1,5}(\\.[0-9]{1,8}){2,4})$/\\1/p" run.log | tail -n 1)
+    if [[ -n "$version" ]]; then echo "Engine version: $version"; fi
+    if grep -aFq "[launch] Game.launch arrived: placeId $1," run.log; then
+        echo "Launch request contained the requested place ID."
+    elif grep -aFq "[launch] Game.launch arrived: placeId " run.log; then
+        echo "Launch request contained a different place ID."
+    fi
+    start=$(sed -nE "s/^\\[launch\\] nativeAppBridgeV2StartGameWithParam -> (-?[0-9]{1,10})$/\\1/p" run.log | tail -n 1)
+    error=$(sed -nE "s/^\\[roblox\\] exitGameWithError\\((-?[0-9]{1,10})\\)$/\\1/p" run.log | tail -n 1)
+    if [[ -n "$start" ]]; then echo "Native game-start result: $start"; fi
+    if [[ -n "$start" ]]; then
+        for callback in nativeOnExperienceSessionResume nativeOnFragmentStart; do
+            if grep -axFq "[launch] $callback" run.log; then
+                echo "$callback returned."
+            elif grep -aFq "[launch] $callback failed:" run.log; then
+                echo "$callback failed."
+            else
+                echo "$callback completion not recorded."
+            fi
+        done
+        if grep -aFq "[game] left experience" run.log; then
+            echo "Experience leave event recorded. This also occurs during normal startup."
+        fi
+        if grep -aEq "^\[engine\] run complete: home_ready=0 " run.log; then
+            echo "Home readiness was never reported."
+        fi
+    fi
+    if [[ -n "$error" ]]; then echo "Engine exitGameWithError code: $error"; fi
+    if grep -aFq "[roblox] app bridge: OPEN_CAPTCHA_VIEW" run.log; then
+        echo "Roblox requested human verification. Stop here and use the official client."
+    fi
+    shopt -s nullglob
+    logs=(.local/share/tonic/profiles/test/{data,run}/files/appData/logs/*.log)
+    shopt -u nullglob
+    if (( ${#logs[@]} == 0 )); then logs=(/dev/null); fi
+    if [[ ! -f "${logs[0]}" ]]; then
+        echo "No engine log file found. Server event reporting may be incomplete."
+    elif grep -aEq "game_join_loadtime|! Joining game |UDMUX Address" "${logs[@]}" 2>/dev/null; then
+        echo "Engine log contains a join or network marker. Check server membership independently."
+    else
+        echo "Engine log present without recognized join markers."
+    fi
+    if [[ -f "${logs[0]}" ]]; then
+        # Never emit source lines. Ignore unrelated requests such as SignalR.
+        join_marker() {
+            grep -ahiE "gamejoin[.]roblox[.]com|join-game|joinGameInstance|GameJoinUtil|GameJoinService|JoinScript|JoinGamePost" "${logs[@]}" 2>/dev/null |
+                grep -aiE "$1" >/dev/null
+        }
+        if join_marker "."; then
+            echo "Join-related activity found in engine logs."
+            for code in 400 401 403 404 408 429 500 502 503 504; do
+                if join_marker "(HTTP(/[0-9.]+)?[[:space:]]+|status(code)?[ :=]+|response code[ :=]+)$code([^0-9]|$)"; then
+                    echo "Join-related HTTP status: $code"
+                fi
+            done
+            if join_marker "timed out|timeout|could not resolve|failed to connect|connection refused"; then
+                echo "Join-related network failure recorded."
+            fi
+            if join_marker "not authorized|not allowed|access denied|permission denied|not playable|restricted"; then
+                echo "Join-related access restriction recorded. Check access in the official client."
+            fi
+        else
+            echo "No recognized join request in engine logs."
+        fi
+    fi
+    if [[ -f "${logs[0]}" ]] && grep -aiEq "Could not resolve host|Could not resolve hostname|SSL certificate problem" "${logs[@]}" 2>/dev/null; then
+        echo "An engine request reported a DNS or certificate failure. It may be unrelated to joining."
+    fi
+    if grep -aEq "^\[engine\] run complete: .* games_loaded=[1-9][0-9]* .* last_place=$1$" run.log; then
+        echo "Engine reported loading the requested place. Server membership is unconfirmed."
+    elif grep -aFq "[game] joined place " run.log || grep -aEq "^\[engine\] run complete: .* last_place=[1-9][0-9]*$" run.log; then
+        echo "A different place was reported. Check the start place and any teleports."
+    elif grep -aFq "[game] disconnected:" run.log; then
+        echo "A disconnect was recorded before a confirmed join."
+    elif grep -aEq "^\[game\] (joining server |server )" run.log; then
+        echo "Server activity recorded. Entry into the requested place is unconfirmed."
+    elif grep -aFq "[launch] nativeAppBridgeV2StartGameWithParam failed:" run.log; then
+        echo "The engine reported a game start error."
+    elif grep -aFq "[launch] nativeAppBridgeV2StartGameWithParam ->" run.log; then
+        echo "Game start returned without a server event."
+    elif grep -aEq "^\[progress\] .* launch_received=true$" run.log; then
+        echo "Launch request received. No game start result recorded."
+    elif grep -aFq "[deeplink] outcome: NoSurface" run.log; then
+        echo "The engine has no available place link handler."
+    elif grep -aFq "[deeplink] outcome: Held" run.log; then
+        if grep -aFq "[progress] ready=false " run.log; then
+            echo "Place link held. The app did not report ready."
+        elif grep -aFq "[progress] ready=true signed_in=false " run.log; then
+            echo "Place link held. The app was ready but did not confirm in-game sign-in."
+        elif grep -aFq "[progress] ready=true signed_in=true " run.log; then
+            echo "The app confirmed sign-in but no launch request arrived."
+        else
+            echo "Place link held. Final app state unavailable."
+        fi
+    else
+        echo "No matching launch or server event found. Connection status unknown."
+    fi
+    if grep -aEq "^\[engine\] run complete: .* flags_failed=[1-9][0-9]* " run.log; then
+        echo "The engine also reported a settings failure."
+    fi
     echo "Join unconfirmed. Runtime exit status $status. Check the server before retrying."
     exit 1
-' check-place "$1"
+' check-place "$1" "$mode"

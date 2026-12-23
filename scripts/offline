@@ -16,8 +16,8 @@ case "${1:-test}" in
       docker run "${args[@]}" "$image" sh -ec 'tar xf -; cargo fetch --locked'
     exit
     ;;
-  test|smoke|demo|native) mode="${1:-test}" ;;
-  *) echo 'Usage: scripts/offline [setup|test|smoke|demo|native]' >&2; exit 2 ;;
+  test|smoke|demo|native|bench) mode="${1:-test}" ;;
+  *) echo 'Usage: scripts/offline [setup|test|smoke|demo|native|bench]' >&2; exit 2 ;;
 esac
 status=$(git submodule status --recursive)
 if grep -q '^[+U-]' <<<"$status"; then
@@ -28,7 +28,7 @@ fi
 # by case, so a macOS working tree may have the wrong bytes for one of them.
 {
   git ls-files -z -- Cargo.toml Cargo.lock crates native patches |
-    COPYFILE_DISABLE=1 tar -cf - --null -T -
+    COPYFILE_DISABLE=1 tar --no-xattrs -cf - --null -T -
   git submodule foreach --quiet --recursive 'git archive --prefix="$displaypath/" HEAD'
 } |
   docker run "${args[@]}" --network none "$image" bash -euc '
@@ -44,6 +44,7 @@ fi
         TONIC_X11_REQUIRE=1 xvfb-run -a ctest --test-dir /tmp/build -R tonic_x11_test --output-on-failure
         echo "Native checks passed."
         ;;
+      bench) cargo test --frozen -p tonic-core bench_preview_png -- --ignored --nocapture ;;
       demo)
         cargo test --frozen -p tonic-supervisor --test supervisor concurrent_instances_are_isolated_and_answer_independent_ipc -- --exact
         ;;

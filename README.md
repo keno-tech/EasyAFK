@@ -40,6 +40,66 @@ only by case. The Linux build preserves both versions.
 Use a trusted Docker daemon. No home directory or Docker socket is mounted.
 The script does not forward shell credentials or collect account data.
 
+## Local multi-client dashboard
+
+After setup and the workspace test, use Python 3.9+ and the same local Docker
+context in each terminal. For example, run `export DOCKER_CONTEXT=colima-rattle`
+in each one. Start the live dashboard from the Tonic directory.
+
+```sh
+./scripts/dashboard
+```
+
+Open [the dashboard](http://127.0.0.1:8765/). It only discovers opted-in
+sessions. Read the single-place safety notes below before attaching one.
+In a separate private terminal per test account, run the following with the
+desired place ID.
+
+```sh
+./scripts/check-place --dashboard 123456789
+```
+
+Each command downloads and verifies the package, prompts privately, and starts
+one isolated client at 5 FPS for up to one hour. Leave that terminal open.
+The client may show as starting until the runtime opens its control socket.
+Stop it from its card or with Ctrl-C in its terminal. Closing the page or
+stopping the dashboard leaves live sessions running.
+
+- **Saver all** sets minimal graphics and a 2 FPS target. The last preview
+  freezes with its timestamp. Use the eye on individual cards for fresh frames.
+- **Manual** switches the selected client to CPU rendering at 15 FPS. Click
+  the preview to focus, use WASD, Space, left click and wheel, then Esc to
+  release input. Switch back to Saver when finished. Releasing input alone
+  leaves rendering enabled. Custom FPS targets range from 1 to 60.
+- Manual previews request up to 30 snapshots per second, bounded by the
+  client FPS target and capture time. Input uses a separate connection. Each client retains its full backing surface to allow live
+  switching. Saver reduces rendering work and cannot guarantee RAM savings.
+  RSS measures the worker process only. Watch Docker VM usage as well,
+  especially during simultaneous downloads and starts.
+
+The server listens on loopback and rejects cross-origin browser commands.
+Local processes can access it. Use a trusted single-user machine and keep
+the port private. The dashboard does not read credentials or .env files.
+Screenshots may contain private account information. Frames are removed
+from the container after transfer and the browser holds the latest in memory.
+
+For a separate offline test, run `./scripts/dashboard --demo 10 --port 8766`
+and open [the demo](http://127.0.0.1:8766/). These network-disabled workers
+show a test pattern and accept input. They do not model Roblox memory usage.
+Optionally run `python3 scripts/test-dashboard.py` against this demo before
+interacting with it. The test stops one worker. Ctrl-C in the demo server
+terminal removes the remaining demo workers.
+
+### Measure performance
+
+Run `./scripts/offline bench` to time lossless encoding of two synthetic
+1280×720 RGBA frames. Each case warms up once and reports the median and
+95th percentile of 20 encodes. This excludes GL readback, transfer and display.
+Run `python3 scripts/bench-dashboard.py` against a fresh ten-worker demo on
+port 8766 for 100 HTTP round trips per operation. The demo frame is only
+8×6 pixels. Input timing ends at acknowledgement, before in-game motion.
+Neither test measures live game performance.
+
 ## Single-place check
 
 Only use this with a trusted local Docker daemon, in a private terminal, for a
@@ -69,13 +129,26 @@ The prompt accepts only an already-issued test-account session value
 Do not send a session to anyone or put it in arguments, environment files,
 issue reports, chat or CI. If Roblox refuses the connection, stop.
 
-The test runs one headless process for about 90 seconds after startup.
+The test runs one headless process for about 120 seconds after startup.
 Look for the exact place ID in the join confirmation and independently
 verify the test player on the game server. An unconfirmed result or a clean
 exit alone cannot establish a join. After testing use [Roblox session
 management](https://en.help.roblox.com/hc/en-us/articles/14482664311060-See-and-Log-Out-of-Devices-Where-You-re-Logged-In)
 from a trusted device to revoke the test session. Container exit does not
 revoke a server-side credential.
+
+## Inspect a stalled launch on macOS
+
+Use `./scripts/check-place --cpu-render PLACE_ID` in the first terminal.
+During the 120-second check, use the same local Docker context in a second
+terminal and run `./scripts/view-place`. This requests one frame over the
+worker's control socket and opens it locally on macOS. Use `--no-open` to
+save without opening. Only one CPU-render check should be running.
+
+The PNG stays in a new private directory under /tmp on the host until you
+delete it. It may show account information. Do not share the raw frame.
+A missing frame means the capture did not complete, which alone cannot
+tell you whether a server connection occurred.
 
 ## Privacy boundaries
 

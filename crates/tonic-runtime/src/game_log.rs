@@ -150,13 +150,15 @@ impl Watcher {
         }
         let mut events = Vec::new();
         let mut read = offset;
-        let mut line = String::new();
+        // Invalid engine log bytes must not pin the cursor before later events.
+        let mut line = Vec::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(n) => {
                     read += n as u64;
+                    let line = String::from_utf8_lossy(&line);
                     if line.ends_with('\n') {
                         let whole = std::mem::take(&mut self.partial) + line.trim_end();
                         if let Some(event) = parse_line(&whole) {
@@ -473,6 +475,23 @@ mod tests {
             }]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_log_bytes_do_not_hide_later_events() {
+        let dir = std::env::temp_dir().join(format!("tonic-nonutf8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("player.log");
+        let mut data = b"invalid \xff\n".to_vec();
+        std::fs::write(&log, &data).unwrap();
+        let mut watcher = Watcher::new(&dir);
+        assert!(watcher.poll().is_empty());
+        data.extend_from_slice(JOIN.as_bytes());
+        data.push(b'\n');
+        std::fs::write(&log, data).unwrap();
+        assert!(matches!(watcher.poll().as_slice(), [Event::Joined { .. }]));
+        assert!(watcher.poll().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

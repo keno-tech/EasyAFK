@@ -99,6 +99,33 @@ fn screenshot_capture_and_setmode_live_toggle_work_on_offscreen_cpu_render() {
         }
     ));
 
+    for fps in [0, 241] {
+        assert!(matches!(
+            request(
+                &socket,
+                &ControlRequest::SetTuning {
+                    mode: GraphicsMode::Minimal,
+                    fps
+                }
+            ),
+            ControlResponse::Error { .. }
+        ));
+        assert_eq!(backend.status().fps, 120);
+        assert_eq!(backend.mode(), GraphicsMode::CpuRender);
+    }
+    for (mode, fps) in [
+        (GraphicsMode::Minimal, 2),
+        (GraphicsMode::CpuRender, 15),
+        (GraphicsMode::CpuRender, 120),
+    ] {
+        assert!(matches!(
+            request(&socket, &ControlRequest::SetTuning { mode, fps }),
+            ControlResponse::Ok { .. }
+        ));
+        assert_eq!(backend.status().fps, fps);
+        assert_eq!(graphics::current_mode(), mode);
+    }
+
     let first = match request(&socket, &ControlRequest::Screenshot) {
         ControlResponse::Screenshot {
             path,

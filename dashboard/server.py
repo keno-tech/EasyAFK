@@ -1,0 +1,295 @@
+"""Loopback-only UI for explicitly attached local Tonic sessions."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import subprocess
+import threading
+import time
+import sys
+
+HERE = Path(__file__).resolve().parent
+BRIDGE = (HERE / "bridge.py").read_text()
+LABEL = "tonic.dashboard"
+STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/app.js": ("app.js", "text/javascript")}
+
+
+def docker(*args, timeout=10):
+    return subprocess.check_output(["docker", *args], timeout=timeout, text=True).strip()
+
+
+def number(v, lo, hi):
+    return type(v) in (float, int) and lo <= v <= hi
+
+
+def command(body):
+    op = body.get("op")
+    if op == "frame":
+        return {"op": "screenshot"}
+    if op == "shutdown":
+        return {"op": op}
+    if op == "tune":
+        mode, fps = body.get("mode"), body.get("fps")
+        if mode in ("minimal", "cpu-render") and type(fps) is int and 1 <= fps <= 60:
+            return {"op": "set_tuning", "mode": mode, "fps": fps}
+    if op == "send_key":
+        key, down = body.get("evdev_code"), body.get("down")
+        if type(key) is int and 1 <= key <= 767 and type(down) is bool:
+            return {"op": op, "evdev_code": key, "down": down}
+    if op == "send_mouse":
+        a, x, y = body.get("action"), body.get("x"), body.get("y")
+        b, w = body.get("button", 0), body.get("wheel", 0)
+        if (a in ("move", "wheel", "button-down", "button-up")
+                and number(x, 0, 1280) and number(y, 0, 720)
+                and type(b) is int and b in (0, 1, 2, 4) and number(w, -1200, 1200)):
+            return dict(op=op, action=a, x=x, y=y, button=b, wheel=w)
+    raise ValueError
+
+
+class Bridge:
+    def __init__(self, cid):
+        self.id = cid
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def close(self):
+        if self.proc:
+            self.proc.stdin.close()
+            try:
+                self.proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc.stdout.close()
+            self.proc = None
+
+    def call(self, cmd):
+        with self.lock:
+            try:
+                if not self.proc or self.proc.poll() is not None:
+                    self.close()
+                    self.proc = subprocess.Popen(
+                        ["docker", "exec", "-i", "--user", "1000:1000", self.id,
+                         "python3", "-I", "-u", "-c", BRIDGE],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                p = self.proc
+                p.stdin.write(json.dumps(cmd).encode() + b"\n")
+                p.stdin.flush()
+                if not select.select([p.stdout], [], [], 11)[0]:
+                    raise TimeoutError
+                length = int.from_bytes(p.stdout.read(4), "big")
+                if not 0 < length <= 8388608:
+                    raise ValueError
+                data = p.stdout.read(length)
+                if len(data) != length:
+                    raise ValueError
+                if cmd["op"] == "screenshot" and data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    return data
+                return json.loads(data)
+            except (OSError, ValueError):
+                self.close()
+                return {"error": "Client disconnected."}
+
+
+class Worker:
+    def __init__(self, cid, name, demo):
+        self.id, self.name, self.demo = cid, name, demo
+        self.control, self.frames = Bridge(cid), Bridge(cid)
+        self.last = {}
+
+    def close(self):
+        for bridge in (self.control, self.frames):
+            with bridge.lock:
+                bridge.close()
+
+    def call(self, cmd):
+        if cmd["op"] == "screenshot":
+            return self.frames.call(cmd)
+        return self.control.call(cmd)
+
+    def status(self):
+        data = self.call({"op": "status"})
+        if "error" in data:
+            data = dict(self.last, state="starting")
+        else:
+            self.last = data
+            if data.get("mode") == "minimal" and self.frames.lock.acquire(blocking=False):
+                try:
+                    self.frames.close()
+                finally:
+                    self.frames.lock.release()
+        return dict(data, id=self.id, name=self.name, demo=self.demo)
+
+
+class Fleet:
+    def __init__(self, demos):
+        self.demos = demos
+        self.workers = {}
+        self.lock = threading.Lock()
+        self.pool = ThreadPoolExecutor(max_workers=10)
+        self.serial = 0
+        self.scan_pool = ThreadPoolExecutor(max_workers=1)
+        self.scan = None
+        self.last_scan = 0.0
+
+    def snapshot(self):
+        # Refresh container membership asynchronously while the UI is active.
+        # Worker status itself is always fetched live.
+        with self.lock:
+            now = time.monotonic()
+            if self.scan is not None and self.scan.done() and self.scan.exception():
+                failed, self.scan = self.scan, None
+                return failed.result()
+            if self.scan is None or (self.scan.done() and now - self.last_scan >= 1):
+                self.scan = self.scan_pool.submit(self.discover)
+                self.last_scan = now
+            scan = self.scan
+            current = list(self.workers.values())
+        if not current or scan.done() or any(w.control.proc is None for w in current):
+            return scan.result()
+        return current
+
+    def discover(self):
+        lines = docker("ps", "--no-trunc", "--filter", "label=" + LABEL,
+                       "--format", '{{.ID}} {{.Label "tonic.dashboard"}}').splitlines()
+        active = {}
+        for row in reversed(lines):
+            cid, _, tag = row.partition(" ")
+            if not re.fullmatch("[0-9a-f]{64}", cid) or tag not in ("local", "demo"):
+                continue
+            if self.demos:
+                if cid not in self.demos or tag != "demo":
+                    continue
+            elif tag != "local":
+                continue
+            worker = self.workers.get(cid)
+            if worker is None:
+                self.serial += 1
+                worker = Worker(cid, f"Client {self.serial:02}", tag == "demo")
+            active[cid] = worker
+        # Input must never wait on Docker discovery or departed workers.
+        with self.lock:
+            old, self.workers = self.workers, active
+        for cid in old.keys() - active.keys():
+            old[cid].close()
+        return list(active.values())
+    def handle(self, body):
+        if body.get("op") == "list":
+            return {"clients": list(self.pool.map(Worker.status, self.snapshot()))}
+        cmd = command(body)
+        with self.lock:
+            worker = self.workers.get(body.get("id"))
+        if worker is None:
+            return {"error": "Select a connected client."}
+        result = worker.call(cmd)
+        if cmd["op"] == "shutdown" and result.get("ok"):
+            with self.lock:
+                self.last_scan = 0
+        return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    timeout = 15
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, payload, mime="application/json"):
+        if isinstance(payload, dict):
+            payload = json.dumps(payload).encode()
+        self.send_response(code)
+        if code >= 400:
+            self.send_header("Connection", "close")
+        self.send_header("Content-Type", mime if mime == "image/png" else mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        if self.headers.get("Host") != self.server.host or self.path not in STATIC:
+            return self.reply(404, {})
+        path, mime = STATIC[self.path]
+        self.reply(200, (HERE / path).read_bytes(), mime)
+
+    def do_POST(self):
+        if (self.headers.get("Transfer-Encoding") or self.path != "/api" or self.headers.get("Host") != self.server.host
+                or self.headers.get("Origin") != "http://" + self.server.host
+                or self.headers.get("X-Tonic") != "1"
+                or self.headers.get_content_type() != "application/json"):
+            return self.reply(403, {"error": "Local dashboard only."})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 4096:
+                raise ValueError
+            self.connection.settimeout(15)
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                raise ValueError
+            result = self.server.fleet.handle(body)
+        except (TypeError, ValueError, RecursionError):
+            return self.reply(400, {"error": "Invalid control request."})
+        except (OSError, subprocess.SubprocessError):
+            return self.reply(503, {"error": "Local Docker unavailable."})
+        self.reply(200, result, "image/png" if isinstance(result, bytes) else "application/json")
+
+
+def demo_worker(index):
+    name = "test"
+    root = "/tmp/.local/share/tonic/profiles"
+    return docker("run", "--rm", "-d", "--network", "none", "--read-only", "--user", "1000:1000",
+                  "--cap-drop", "ALL", "--security-opt=no-new-privileges", "--tmpfs", "/tmp:mode=1777",
+                  "--label", LABEL + "=demo", "-v", "tonic-dev-cache:/cache:ro",
+                  "-e", "TONIC_PROFILE_ROOT=" + root, "tonic-local:dev",
+                  "/cache/target/debug/tonic-stub-worker", "--profile", name,
+                  "--control-socket", root + "/test/control.sock",
+                  "--mode", "cpu-render" if index < 2 else "minimal",
+                  "--fps", "15" if index < 2 else "2")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--demo", type=int, choices=range(11), default=0)
+    args = parser.parse_args()
+    if os.getenv("DOCKER_HOST") or not docker("context", "inspect", "--format",
+                                              "{{.Endpoints.docker.Host}}").startswith("unix://"):
+        raise SystemExit("Use a local Docker context with DOCKER_HOST unset.")
+    docker("info", "--format", "{{.Architecture}}")
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.host = "127.0.0.1:" + str(server.server_port)
+    demos = []
+    server.fleet = Fleet(demos)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for index in range(args.demo):
+            demos.append(demo_worker(index))
+        print("Dashboard ready at http://" + server.host, flush=True)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        server.fleet.scan_pool.shutdown()
+        server.fleet.pool.shutdown()
+        for worker in server.fleet.workers.values():
+            worker.close()
+        if demos:
+            running = set(docker("ps", "-q", "--no-trunc").splitlines())
+            remaining = running.intersection(demos)
+            if remaining:
+                docker("stop", "-t", "2", *remaining, timeout=30)
+
+
+if __name__ == "__main__":
+    main()

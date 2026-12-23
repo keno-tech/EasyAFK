@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -170,7 +170,7 @@ struct Shared {
     stop: AtomicBool,
     started: Instant,
     mode: Mutex<GraphicsMode>,
-    fps: u16,
+    fps: AtomicU16,
     profile_dir: PathBuf,
     place_id: Mutex<Option<u64>>,
     state: Mutex<String>,
@@ -185,7 +185,7 @@ impl Shared {
         ControlStatusFields {
             pid: std::process::id(),
             mode: self.mode(),
-            fps: self.fps,
+            fps: self.fps.load(Ordering::Relaxed),
             state: self.state.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             place_id: *self.place_id.lock().unwrap_or_else(|e| e.into_inner()),
             uptime_ms: self.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
@@ -317,7 +317,7 @@ fn serve(listener: UnixListener, shared: Arc<Shared>, active: Arc<AtomicUsize>) 
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
+                tonic_core::socket::wait_for_connection(&listener);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
@@ -410,6 +410,20 @@ fn handle_connection(mut stream: UnixStream, shared: &Shared, deadline: Instant)
             ControlRequest::SetMode { mode: target } => {
                 *shared.mode.lock().unwrap_or_else(|e| e.into_inner()) = target;
                 (ControlResponse::Ok { mode: target, pid }, false)
+            }
+            ControlRequest::SetTuning { mode: target, fps } => {
+                if !(1..=240).contains(&fps) {
+                    (
+                        ControlResponse::Error {
+                            message: "invalid fps".into(),
+                        },
+                        false,
+                    )
+                } else {
+                    *shared.mode.lock().unwrap_or_else(|e| e.into_inner()) = target;
+                    shared.fps.store(fps, Ordering::Relaxed);
+                    (ControlResponse::Ok { mode: target, pid }, false)
+                }
             }
             ControlRequest::Screenshot => {
                 if shared.mode() != GraphicsMode::CpuRender {
@@ -815,7 +829,7 @@ fn run() -> Result<i32, String> {
         stop: AtomicBool::new(false),
         started: Instant::now(),
         mode: Mutex::new(args.mode),
-        fps: args.fps,
+        fps: AtomicU16::new(args.fps),
         profile_dir: profile_dir.clone(),
         place_id: Mutex::new(None),
         state: Mutex::new("idle".into()),

@@ -80,6 +80,9 @@ pub trait ControlBackend: Send + Sync + 'static {
     ) -> Result<(), String>;
     fn leave(&self) -> Result<(), String>;
     fn set_mode(&self, mode: GraphicsMode) -> Result<(), String>;
+    fn set_tuning(&self, _mode: GraphicsMode, _fps: u16) -> Result<(), String> {
+        Err("live tuning unavailable".into())
+    }
     fn screenshot(&self) -> Result<ScreenshotInfo, String>;
     fn send_key(&self, evdev_code: i32, down: bool, modifiers: i32) -> Result<(), String>;
     #[allow(clippy::too_many_arguments)]
@@ -171,6 +174,58 @@ impl RuntimeBackend {
     }
 }
 
+impl RuntimeBackend {
+    fn apply_tuning(&self, mode: GraphicsMode, fps: Option<u16>) -> Result<(), String> {
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        let current = *guard;
+        let fps = fps.unwrap_or(current.fps);
+        if !(crate::graphics::MIN_FPS..=crate::graphics::MAX_FPS).contains(&fps) {
+            return Err("fps must be between 1 and 240".into());
+        }
+        if current.mode == mode && current.fps == fps {
+            return Ok(());
+        }
+        let old_default = match current.mode {
+            GraphicsMode::Minimal => (
+                crate::graphics::MINIMAL_TARGET_SIZE,
+                crate::graphics::MINIMAL_TARGET_SIZE,
+            ),
+            GraphicsMode::CpuRender => (current.viewport_width, current.viewport_height),
+        };
+        let new_default = match mode {
+            GraphicsMode::Minimal => (
+                crate::graphics::MINIMAL_TARGET_SIZE,
+                crate::graphics::MINIMAL_TARGET_SIZE,
+            ),
+            GraphicsMode::CpuRender => (current.viewport_width, current.viewport_height),
+        };
+        let (target_width, target_height) =
+            if (current.target_width, current.target_height) != old_default {
+                (current.target_width, current.target_height)
+            } else {
+                new_default
+            };
+        let mut next = current;
+        next.mode = mode;
+        next.fps = fps;
+        next.target_width = target_width;
+        next.target_height = target_height;
+        next.skip_swaps = mode == GraphicsMode::Minimal;
+        if !next.draw_skip_explicit {
+            next.draw_skip = crate::graphics::DrawSkip::default_for(mode);
+        }
+        // While a startup-deferred draw-skip is pending, apply_runtime_config
+        // keeps the native draw-skip off and carries any changed target into
+        // the active config; once engaged it applies the requested policy.
+        crate::graphics::apply_runtime_config(&next)?;
+        let (effective_width, effective_height) = crate::graphics::current_target_size();
+        next.target_width = effective_width;
+        next.target_height = effective_height;
+        *guard = next;
+        Ok(())
+    }
+}
+
 impl ControlBackend for RuntimeBackend {
     fn status(&self) -> ControlStatus {
         let (mut state, mut place_id) = activity();
@@ -231,48 +286,10 @@ impl ControlBackend for RuntimeBackend {
     }
 
     fn set_mode(&self, mode: GraphicsMode) -> Result<(), String> {
-        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
-        let current = *guard;
-        if current.mode == mode {
-            return Ok(());
-        }
-        let old_default = match current.mode {
-            GraphicsMode::Minimal => (
-                crate::graphics::MINIMAL_TARGET_SIZE,
-                crate::graphics::MINIMAL_TARGET_SIZE,
-            ),
-            GraphicsMode::CpuRender => (current.viewport_width, current.viewport_height),
-        };
-        let new_default = match mode {
-            GraphicsMode::Minimal => (
-                crate::graphics::MINIMAL_TARGET_SIZE,
-                crate::graphics::MINIMAL_TARGET_SIZE,
-            ),
-            GraphicsMode::CpuRender => (current.viewport_width, current.viewport_height),
-        };
-        let (target_width, target_height) =
-            if (current.target_width, current.target_height) != old_default {
-                (current.target_width, current.target_height)
-            } else {
-                new_default
-            };
-        let mut next = current;
-        next.mode = mode;
-        next.target_width = target_width;
-        next.target_height = target_height;
-        next.skip_swaps = mode == GraphicsMode::Minimal;
-        if !next.draw_skip_explicit {
-            next.draw_skip = crate::graphics::DrawSkip::default_for(mode);
-        }
-        // While a startup-deferred draw-skip is pending, apply_runtime_config
-        // keeps the native draw-skip off and carries any changed target into
-        // the active config; once engaged it applies the requested policy.
-        crate::graphics::apply_runtime_config(&next)?;
-        let (effective_width, effective_height) = crate::graphics::current_target_size();
-        next.target_width = effective_width;
-        next.target_height = effective_height;
-        *guard = next;
-        Ok(())
+        self.apply_tuning(mode, None)
+    }
+    fn set_tuning(&self, mode: GraphicsMode, fps: u16) -> Result<(), String> {
+        self.apply_tuning(mode, Some(fps))
     }
 
     fn screenshot(&self) -> Result<ScreenshotInfo, String> {
@@ -367,6 +384,16 @@ fn dispatch(backend: &dyn ControlBackend, request: ControlRequest) -> (ControlRe
             Err(message) => error(message),
         },
         ControlRequest::SetMode { mode: target } => match backend.set_mode(target) {
+            Ok(()) => (
+                ControlResponse::Ok {
+                    mode: backend.mode(),
+                    pid: backend.pid(),
+                },
+                false,
+            ),
+            Err(message) => error(message),
+        },
+        ControlRequest::SetTuning { mode, fps } => match backend.set_tuning(mode, fps) {
             Ok(()) => (
                 ControlResponse::Ok {
                     mode: backend.mode(),
@@ -625,7 +652,7 @@ fn serve(
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
+                tonic_core::socket::wait_for_connection(&listener);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => std::thread::sleep(Duration::from_millis(20)),

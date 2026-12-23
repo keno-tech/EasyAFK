@@ -62,21 +62,7 @@ pub fn flip_vertical_rgba(
     Ok(out)
 }
 
-fn zlib_compress(input: &[u8]) -> Vec<u8> {
-    miniz_oxide::deflate::compress_to_vec_zlib(input, 6)
-}
-
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
-    }
-    !crc
-}
+use crc32fast::hash as crc32;
 
 fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) -> Result<(), String> {
     let len = u32::try_from(data.len())
@@ -92,16 +78,21 @@ fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) -> Result<(), Str
 
 /// Encode top-down tightly packed RGBA8 pixels as a PNG (bit depth 8, color
 /// type 6, filter 0 per scanline).
-pub fn encode_rgba_png(
+pub fn encode_rgba_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    encode_rows(width, height, rgba, false)
+}
+
+fn encode_rows(
     width: usize,
     height: usize,
-    top_down_rgba: &[u8],
+    rgba: &[u8],
+    bottom_up: bool,
 ) -> Result<Vec<u8>, String> {
     let expected = pixel_len(width, height)?;
-    if top_down_rgba.len() != expected {
+    if rgba.len() != expected {
         return Err(format!(
             "RGBA buffer is {} bytes, expected {expected} for {width}x{height}",
-            top_down_rgba.len()
+            rgba.len()
         ));
     }
     let row_bytes = width * 4;
@@ -110,11 +101,20 @@ pub fn encode_rgba_png(
         .ok_or_else(|| format!("PNG scanline buffer overflows for {width}x{height}"))?;
     let mut scanlines = Vec::with_capacity(scanline_len);
     for y in 0..height {
-        scanlines.push(0); // filter type 0 (None)
-        let start = y * row_bytes;
-        scanlines.extend_from_slice(&top_down_rgba[start..start + row_bytes]);
+        let start = if bottom_up { height - 1 - y } else { y } * row_bytes;
+        let row = &rgba[start..start + row_bytes];
+        if bottom_up && y > 0 {
+            // PNG Up filter. Adjacent rows often share most channels in a game frame.
+            scanlines.push(2);
+            let prev = &rgba[start + row_bytes..start + 2 * row_bytes];
+            scanlines.extend(row.iter().zip(prev).map(|(a, b)| a.wrapping_sub(*b)));
+        } else {
+            scanlines.push(0);
+            scanlines.extend_from_slice(row);
+        }
     }
-    let compressed = zlib_compress(&scanlines);
+    let compressed =
+        miniz_oxide::deflate::compress_to_vec_zlib(&scanlines, if bottom_up { 1 } else { 6 });
 
     let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
     out.extend_from_slice(&PNG_SIGNATURE);
@@ -133,7 +133,7 @@ pub fn encode_rgba_png(
 }
 
 /// Inspect an RGBA8 PNG: verify the signature, every chunk CRC, IHDR
-/// dimensions/format, zlib inflation and unfiltered scanline layout, and
+/// dimensions/format, zlib inflation and None or Up scanline filters, and
 /// report pixel/colour statistics.
 ///
 /// This is intended for Tonic's own local owner-only screenshots, not
@@ -243,7 +243,7 @@ pub fn inspect_rgba_png(bytes: &[u8]) -> Result<PngStats, String> {
         .checked_add(1)
         .and_then(|row| (height as usize).checked_mul(row))
         .ok_or_else(|| "PNG scanline buffer size overflow".to_string())?;
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&idat, scanline_len)
+    let mut raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&idat, scanline_len)
         .map_err(|err| {
             if err.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput {
                 "PNG IDAT zlib inflate exceeded scanline size".to_string()
@@ -261,7 +261,15 @@ pub fn inspect_rgba_png(bytes: &[u8]) -> Result<PngStats, String> {
     let mut non_zero = 0u64;
     let mut row_start = 0usize;
     for _ in 0..height {
-        if raw[row_start] != 0 {
+        if raw[row_start] == 2 {
+            if row_start > 0 {
+                let (above, current) = raw.split_at_mut(row_start);
+                let prev = &above[above.len() - row_bytes..];
+                for (byte, up) in current[1..=row_bytes].iter_mut().zip(prev) {
+                    *byte = byte.wrapping_add(*up);
+                }
+            }
+        } else if raw[row_start] != 0 {
             return Err(format!(
                 "unsupported PNG scanline filter {}",
                 raw[row_start]
@@ -311,8 +319,7 @@ pub fn encode_bottom_up_rgba_png(
     height: usize,
     bottom_up_rgba: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let top_down = flip_vertical_rgba(width, height, bottom_up_rgba)?;
-    encode_rgba_png(width, height, &top_down)
+    encode_rows(width, height, bottom_up_rgba, true)
 }
 
 #[cfg(test)]
@@ -381,14 +388,21 @@ mod tests {
         assert_eq!(u32::from_be_bytes(ihdr[4..8].try_into().unwrap()), 2);
         assert_eq!(&ihdr[8..13], &[8, 6, 0, 0, 0]);
 
-        // Each row is a filter byte 0 followed by 8 RGBA bytes.
+        // First row is unfiltered. Second row uses the PNG Up filter.
         let raw = zlib_uncompress(&idat, 2 * (1 + 2 * 4));
         assert_eq!(raw[0], 0);
         assert_eq!(
             &raw[1..9],
             &[0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
         );
-        assert_eq!(raw[9], 0);
+        assert_eq!(raw[9], 2);
+        let raw = {
+            let mut decoded = raw;
+            for i in 10..18 {
+                decoded[i] = decoded[i].wrapping_add(decoded[i - 9]);
+            }
+            decoded
+        };
         assert_eq!(
             &raw[10..18],
             &[0xff, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff]
@@ -460,4 +474,49 @@ mod tests {
             "unexpected error: {err}"
         );
     }
+}
+
+#[test]
+#[ignore = "manual 720p capture benchmark"]
+fn bench_preview_png() {
+    let mut pixels = Vec::new();
+    for y in 0..720usize {
+        for x in 0..1280usize {
+            pixels.extend_from_slice(&[(x / 4) as u8, (y / 3) as u8, ((x ^ y) / 8) as u8, 255]);
+        }
+    }
+    println!("720p gradient");
+    time_preview(&pixels);
+    // Deterministic high-entropy stress case. Keep alpha opaque.
+    let mut seed = 42u32;
+    for pixel in pixels.chunks_exact_mut(4) {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        pixel[..3].copy_from_slice(&seed.to_le_bytes()[..3]);
+    }
+    println!("720p noise");
+    time_preview(&pixels);
+}
+
+#[cfg(test)]
+fn time_preview(pixels: &[u8]) {
+    let mut times = Vec::new();
+    for i in 0..21 {
+        let start = std::time::Instant::now();
+        let png = encode_bottom_up_rgba_png(1280, 720, pixels).unwrap();
+        let elapsed = start.elapsed();
+        if i == 0 {
+            println!("PNG bytes {}", png.len());
+            inspect_rgba_png(&png).unwrap();
+        } else {
+            times.push(elapsed);
+        }
+    }
+    times.sort();
+    println!(
+        "PNG median {:?} p95 {:?}",
+        (times[9] + times[10]) / 2,
+        times[18]
+    );
 }

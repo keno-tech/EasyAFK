@@ -142,6 +142,11 @@ pub enum ControlRequest {
     SetMode {
         mode: GraphicsMode,
     },
+    /// Apply both settings on the rendering adapter in one update.
+    SetTuning {
+        mode: GraphicsMode,
+        fps: u16,
+    },
     Screenshot,
     SendKey {
         evdev_code: i32,

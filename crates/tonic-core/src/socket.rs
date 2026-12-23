@@ -12,6 +12,17 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
+/// Wake on a new connection, periodically checking for shutdown.
+pub fn wait_for_connection(listener: &UnixListener) {
+    use nix::poll::{poll, PollFd, PollFlags};
+    use std::os::fd::AsFd;
+
+    let mut fds = [PollFd::new(listener.as_fd(), PollFlags::POLLIN)];
+    if poll(&mut fds, 20u16).is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 fn ensure_parent(path: &Path) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Ok(());

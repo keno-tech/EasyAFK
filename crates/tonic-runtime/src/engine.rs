@@ -924,6 +924,9 @@ fn run_inner(
     crate::cookies::flush("shutdown");
     crate::storage::report(Path::new(&files));
     crate::audio::report_diagnostics();
+    if opt.join_url.is_some() {
+        crate::deeplink::report_progress();
+    }
     if opt.report_unimplemented {
         crate::stubs::report();
         crate::unimplemented::report();

@@ -28,3 +28,19 @@ await_holding_lock = "warn"
 
 [profile.release]
 debug = true
+
+# Local dashboards use the debug binary. Keep its image codec fast as well.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.tonic-core]
+opt-level = 3

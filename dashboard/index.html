@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Tonic clients</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body data-view="focus">
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-9V3M7.5 14h9"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M19 4h2v4h-2zM19 10h2v4h-2zM19 16h2v4h-2z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/></symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-12 14M5 21c1-5 4-8 9-10"/></symbol>
+    <symbol id="i-pointer" viewBox="0 0 24 24"><path d="m5 3 14 8-6.5 1.8L9.5 19z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16M9.5 5.9A9 9 0 0 1 12 5.5c6 0 9.500 6.500 9.500 6.500a16 16 0 0 1-2.700 3.400M6 7.700A16 16 0 0 0 2.500 12S6 18.500 12 18.500a9 9 0 0 0 4-.9"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.500 7a8 8 0 1 0 11 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="test-pattern" viewBox="0 0 1280 720" preserveAspectRatio="none">
+      <g fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2">
+        <path d="M40 120V40h80M1160 40h80v80M1240 600v80h-80M120 680H40v-80"/>
+        <circle cx="640" cy="360" r="300"/>
+        <path d="M640 20v90M640 610v90M20 360h90M1170 360h90"/>
+        <path stroke-opacity=".3" d="M320 0v720M960 0v720M0 180h1280M0 540h1280"/>
+      </g>
+    </symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand"><svg class="icon"><use href="#i-logo"/></svg><h1>Tonic</h1>
+      <span id="link" class="link" data-tone="wait" role="status">Connecting</span>
+    </div>
+    <dl class="totals">
+      <div><dt>Clients</dt><dd id="total-clients">–</dd></div>
+      <div><dt>Rendering</dt><dd id="total-rendering">–</dd></div>
+      <div><dt>Memory</dt><dd id="total-memory">–</dd></div>
+    </dl>
+    <div class="actions">
+      <div class="segmented" role="group" aria-label="Layout">
+        <button type="button" data-view-button="focus" aria-pressed="true"><svg class="icon"><use href="#i-focus"/></svg>Focus</button>
+        <button type="button" data-view-button="overview" aria-pressed="false"><svg class="icon"><use href="#i-grid"/></svg>Overview</button>
+      </div>
+      <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 2 FPS for every client"><svg class="icon"><use href="#i-leaf"/></svg>Saver all</button>
+    </div>
+  </header>
+
+  <p id="banner" class="banner" role="alert" hidden></p>
+
+  <section id="empty" class="empty" hidden>
+    <h2>No clients attached</h2>
+    <p>Start a session from the Tonic folder in a terminal. It appears here on its own.</p>
+    <div class="command"><code>./scripts/check-place --dashboard PLACE_ID</code>
+      <button type="button" class="button icon-only" data-copy aria-label="Copy command" title="Copy command"><svg class="icon"><use href="#i-copy"/></svg></button></div>
+  </section>
+
+  <main id="workspace" class="workspace" hidden>
+    <section class="focus" aria-labelledby="focus-name">
+      <div class="focus-head">
+        <div class="focus-title">
+          <h2 id="focus-name">–</h2>
+          <span id="focus-demo" class="tag demo" hidden>Demo</span>
+          <span id="focus-state" class="state">–</span>
+        </div>
+        <button type="button" id="control" class="button primary"><svg class="icon"><use href="#i-pointer"/></svg><span id="control-label">Take control</span></button>
+      </div>
+
+      <div id="stage" class="stage" tabindex="0" role="application" aria-label="Client preview" aria-describedby="input-status">
+        <img id="stage-image" alt="" draggable="false" hidden>
+        <div id="stage-pattern" class="pattern" hidden>
+          <svg aria-hidden="true"><use href="#test-pattern"/></svg>
+          <div class="plate"><strong>Demo signal</strong><span id="pattern-name"></span><small>Synthetic, 1280 × 720</small></div>
+        </div>
+        <div id="stage-empty" class="stage-empty"><strong id="stage-empty-title"></strong><span id="stage-empty-text"></span></div>
+        <div id="cursor" class="cursor" hidden><span id="cursor-text"></span></div>
+      </div>
+
+      <div class="stage-foot">
+        <p id="input-status" class="input-status" role="status"></p>
+        <p id="frame-status" class="muted"></p>
+      </div>
+
+      <div class="panels">
+        <section class="panel">
+          <h3>Mode</h3>
+          <div class="presets">
+            <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No rendering, 2 FPS</small></span></button>
+            <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Rendered, 15 FPS, takes input</small></span></button>
+          </div>
+        </section>
+
+        <form id="tune-form" class="panel">
+          <h3>Custom limit</h3>
+          <div class="segmented wide" role="radiogroup" aria-label="Graphics mode">
+            <label><input type="radio" name="mode" value="minimal"><span>Minimal</span></label>
+            <label><input type="radio" name="mode" value="cpu-render"><span>CPU render</span></label>
+          </div>
+          <div class="fps-row">
+            <label for="fps-range">FPS limit</label>
+            <input id="fps-range" type="range" min="1" max="60" step="1">
+            <input id="fps-number" type="number" min="1" max="60" step="1" required inputmode="numeric" aria-label="FPS limit, exact value">
+          </div>
+          <button type="submit" id="apply" class="button" disabled>Apply</button>
+        </form>
+
+        <section class="panel">
+          <h3>Keys</h3>
+          <div class="keypad" id="keypad" role="group" aria-label="On-screen keys">
+            <button type="button" tabindex="-1" data-key="KeyW" style="grid-area:w">W</button>
+            <button type="button" tabindex="-1" data-key="KeyA" style="grid-area:a">A</button>
+            <button type="button" tabindex="-1" data-key="KeyS" style="grid-area:s">S</button>
+            <button type="button" tabindex="-1" data-key="KeyD" style="grid-area:d">D</button>
+            <button type="button" tabindex="-1" data-key="Space" style="grid-area:space">Space</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h3>Session</h3>
+          <dl class="facts">
+            <div><dt>Place</dt><dd id="fact-place">–</dd></div>
+            <div><dt>Uptime</dt><dd id="fact-uptime">–</dd></div>
+            <div><dt>Memory</dt><dd id="fact-memory">–</dd></div>
+          </dl>
+          <button type="button" id="shutdown" class="button danger"><svg class="icon"><use href="#i-power"/></svg>Shut down</button>
+        </section>
+      </div>
+    </section>
+
+    <section class="fleet" aria-labelledby="fleet-title">
+      <h2 id="fleet-title">All clients</h2>
+      <ul id="tiles" class="tiles"></ul>
+      <p class="attach muted">Attach another from a terminal: <code>./scripts/check-place --dashboard PLACE_ID</code></p>
+    </section>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Shut down client?</h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" autofocus>Keep running</button>
+        <button class="button danger" value="shutdown">Shut down</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript><p class="banner">The dashboard needs JavaScript.</p></noscript>
+</body>
+</html>

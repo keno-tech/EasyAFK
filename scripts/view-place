@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Explicit local snapshot of a running CPU-render test. No host bind mounts.
+set -euo pipefail
+umask 077
+endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+[[ "$endpoint" == unix://* && -z ${DOCKER_HOST:-} ]] || {
+    echo 'Use a trusted local Docker context with DOCKER_HOST unset.' >&2
+    exit 1
+}
+id=$(docker ps -q --filter label=tonic.check-place.preview=1)
+[[ "$id" =~ ^[a-f0-9]{12}$ ]] || {
+    echo 'Expected one active check-place --cpu-render in this Docker context.' >&2
+    exit 1
+}
+dir=$(mktemp -d /tmp/tonic-frame.XXXXXXXX)
+trap 'rm -f "$dir/frame.part"; rmdir "$dir" 2>/dev/null || true' EXIT
+if ! docker exec -i "$id" python3 -I - >"$dir/frame.part" <<'PY'
+import json, os, re, socket, sys
+from pathlib import Path
+
+root = Path("/tmp/.local/share/tonic/profiles/test")
+def capture():
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(12)
+        sock.connect(str(root / "control.sock"))
+        msg = b'{"op":"screenshot"}'
+        sock.sendall(len(msg).to_bytes(4, "big") + msg)
+        with sock.makefile("rb") as reader:
+            n = int.from_bytes(reader.read(4), "big")
+            if not 0 < n <= 65536:
+                raise ValueError
+            reply = json.loads(reader.read(n))
+    if reply.get("status") != "screenshot":
+        raise ValueError
+    path = Path(reply["path"])
+    if (path.parent != root / "screenshots" or path.resolve() != path
+            or not re.fullmatch(r"screenshot-[0-9]+-[0-9]+[.]png", path.name)):
+        raise ValueError
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            data = f.read(8 * 1024 * 1024 + 1)
+    finally:
+        path.unlink(missing_ok=True)
+    if (len(data) > 8 * 1024 * 1024 or len(data) != reply["bytes"]
+            or not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB`\x82")):
+        raise ValueError
+    sys.stdout.buffer.write(data)
+
+try:
+    capture()
+except Exception:
+    sys.exit(1)
+PY
+then
+    echo 'No frame available. Capture during the 120-second check, after startup.' >&2
+    exit 1
+fi
+mv "$dir/frame.part" "$dir/frame.png"
+echo "Private local frame: $dir/frame.png"
+echo "May contain account details. Delete after viewing."
+if [[ $(uname -s) == Darwin && ${1:-} != --no-open ]]; then open "$dir/frame.png"; fi
