@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EasyAFKSetup</AssemblyName>
     <Product>EasyAFK for Windows</Product>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>

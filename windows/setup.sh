@@ -5,9 +5,9 @@ main() {
     [[ $(id -un) == tonic ]]
     cd "$HOME"
     export GIT_TERMINAL_PROMPT=0
-    local revision=05e8df1bc63bccd7e45e842d81b3d2795a1824a7
+    local revision=90647ee8f4ad387b86e56c940f0c5392555f7c63
     # Installed by earlier launchers.
-    local previous=" 91018691402dd5082743e7935b5c266187fe4371 a445481d6170feeb05ae4753ec36725cb11c8f9c "
+    local previous=" 91018691402dd5082743e7935b5c266187fe4371 a445481d6170feeb05ae4753ec36725cb11c8f9c 05e8df1bc63bccd7e45e842d81b3d2795a1824a7 "
     if [[ ! -d Tonic/.git ]]; then
         mkdir -p Tonic
         git -C Tonic init -q
