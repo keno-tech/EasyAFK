@@ -1,0 +1,23 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Users
+
+Each person runs EasyAFK locally on their own computer. Frequent users may keep around 50 saved profiles and need to distinguish them from clients currently connected.
+
+## Product purpose
+
+Help users pick a Roblox starting place, organize local account shortcuts, open individual sessions, check connection and resource usage, and stop or control the right client. A saved label identifies a shortcut. It does not verify Roblox identity.
+
+## Operating constraints
+
+The local Python server serves HTML, CSS and JavaScript on loopback. The browser keeps labels and Place IDs for that origin. The game catalog is an offline snapshot with embedded artwork. On macOS, the launcher uses a private system dialog for one interactive sign-in and runs the client in the background. Credentials stay out of the dashboard. Docker capacity and join checks limit concurrent play independently of roster size.
+
+## Interaction
+
+Support keyboard game selection, long account lists, narrow windows, and reduced motion. Keep manual launch instructions accessible for users without the macOS integration. Preserve the Windows launcher's dashboard title check.

@@ -64,8 +64,41 @@ in each one. Start the live dashboard from the project directory.
 
 Open [the dashboard](http://127.0.0.1:8765/). It only discovers opted-in
 sessions. Read the single-place safety notes below before attaching one.
-In a separate private terminal per test account, run the following with the
-desired place ID.
+On macOS, choose **Add account** and enter a label. Type a game name to
+see matching icons and starting Place IDs. Use the arrow keys and Enter to
+choose a result, click a cover, or paste a custom numeric Place ID. Choose **Save account**
+and **Start**. Use **Save and add another** to keep the same game for the next label.
+Each saved label must be unique, ignoring capitalization.
+
+Press `/` to search by label, game or Place ID. In **Overview**, select saved
+accounts with the checkboxes or select all listed accounts. Selections persist
+when filtering, so check the selected count, including hidden rows. Choose
+**Assign game**, pick a game and confirm the account count. This changes local
+shortcuts only. Start clients individually. To change a running account's next
+game, use **Edit account** in Focus. Its current session stays in place.
+
+The dropdown uses an offline snapshot of [Top Playing Now](https://www.roblox.com/charts/top-playing-now)
+across all devices and regions. Run `python3 scripts/update-places.py` to refresh
+up to 100 starting places and their Roblox thumbnails, then reload the dashboard.
+The icons are embedded locally so searches make no network requests.
+
+Each person runs a separate local dashboard. Keep using the same browser profile
+and port to see your shortcuts. A list of 50 shortcuts uses no game clients
+until you start one. Each game session still needs its own sign-in and resources.
+
+On macOS, **Start** prepares the runtime and opens a private system dialog
+for this launch only. Check the label and Place ID. Cancel if you did not
+request it. The hidden prompt times out after three minutes. One launch at
+a time can be pending. The dashboard receives only the launch status.
+The label
+is a nickname, not a verified Roblox username. It appears in Docker metadata
+and on the client tile. Only the label and Place ID are saved in this browser.
+The launcher reserves each profile label from startup through shutdown. Labels
+ignore capitalization. Use **Cancel** in the prompt to abandon a pending sign-in. **Remove** forgets the shortcut and
+**Shut down** stops a running client. A new launch always requires sign-in.
+
+Alternatively, in a separate private terminal per test account, run the
+following with the desired place ID.
 
 ```sh
 ./scripts/check-place --dashboard 123456789
@@ -79,8 +112,9 @@ A changed build, failed integrity check or age of 24 hours triggers a fresh
 install. Use `python3 dashboard/launch.py --prepare` to warm the cache without
 signing in or `--refresh` to replace it. A running client keeps its current build.
 
-Each command starts one isolated client for up to an hour. Keep its terminal
-open. Stop it from the dashboard or with Ctrl-C. Closing the page or stopping
+Each launch starts one isolated client for up to an hour. Dashboard starts
+run in the background. Stop them with **Shut down**. For manual command-line
+starts, keep the terminal open and use Ctrl-C to stop the client. Closing the page or stopping
 the dashboard leaves the clients running. The launcher serializes starts on
 this host through entry into the game and an extra ten seconds. It checks for
 3 GiB available in the Docker VM, 1 GiB available on disk, 4 KiB pages and

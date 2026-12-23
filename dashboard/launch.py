@@ -1,4 +1,4 @@
-"""Local Docker launcher. Only the foreground terminal handles authentication."""
+"""Local Docker launcher. Only the local launcher handles interactive authentication."""
 import argparse
 import contextlib
 import fcntl
@@ -15,6 +15,7 @@ import time
 import uuid
 
 import budget
+import profile_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".cache" / "tonic-dashboard"
@@ -172,6 +173,36 @@ def capacity(image):
         raise SystemExit("Host load is high. Let existing clients settle before starting another.")
 
 
+# This prompt runs in the detached launcher. The dashboard has no input
+# channel to it, and never receives the dialog response.
+DIALOG = """
+on run argv
+    set accountLabel to item 1 of argv
+    set placeID to item 2 of argv
+    set promptText to "Account label: " & accountLabel & return & "Place ID: " & placeID & return & return & "Enter your test account session value for this launch only. Never enter a password or 2FA code. Cancel if you did not request this."
+    try
+        set answer to display dialog promptText with title "EasyAFK · Local sign-in" default answer "" with hidden answer buttons {"Cancel", "Start"} default button "Start" cancel button "Cancel" giving up after 180
+        if gave up of answer then return ""
+        return text returned of answer
+    on error number -128
+        return ""
+    end try
+end run
+"""
+
+
+def dialog_session(label, place):
+    result = sp.run(["/usr/bin/osascript", "-e", DIALOG, label, place],
+                    stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                    check=True, timeout=195)
+    raw = result.stdout.removesuffix(b"\n")
+    if not raw:
+        raise SystemExit(130)
+    if len(raw) > 16384:
+        raise SystemExit("Session too long.")
+    return raw.decode("ascii")
+
+
 def read_session():
     # macOS canonical input truncates long pasted lines. Disable echo and line buffering.
     fd = sys.stdin.fileno()
@@ -217,7 +248,7 @@ def park(name):
         print("Could not read this client's status. It keeps its full budget.", flush=True)
 
 
-def launch(image, state, place):
+def launch(image, state, place, *, dialog=False):
     name = 'tonic-live-' + uuid.uuid4().hex
     proc = None
     try:
@@ -225,7 +256,7 @@ def launch(image, state, place):
             capacity(image)
             volume = prepare(image, state)
         print("This session contacts Roblox. Private temporary disk cache enabled.", flush=True)
-        session = read_session()
+        session = dialog_session(os.environ["TONIC_ACCOUNT_LABEL"], place) if dialog else read_session()
         if not session or session.startswith(".ROBLOSECURITY=") or re.search(r'[\s;,\x00-\x1f]', session):
             raise SystemExit("Invalid session format.")
         with exclusive(state.with_suffix(".lock")):
@@ -233,6 +264,7 @@ def launch(image, state, place):
                 raise SystemExit("Installation changed while waiting. Relaunch to verify it.")
             capacity(image)
             cmd = ["docker", "run", *BASE, "--name", name, "--label", "tonic.dashboard=local",
+                   "--label", "tonic.account=" + os.getenv("TONIC_ACCOUNT_LABEL", ""),
                    "--memory=2g", "--memory-swap=2g", "--mount",
                    f"type=volume,src={volume},dst=/shared,readonly", "-v", "/var/tmp",
                    "-e", "MALLOC_ARENA_MAX=2", "-e", "MALLOC_TRIM_THRESHOLD_=131072",
@@ -284,6 +316,7 @@ if __name__ == '__main__':
     signal.signal(signal.SIGHUP, terminate)
     parser = argparse.ArgumentParser()
     parser.add_argument('place', nargs='?')
+    parser.add_argument('--dialog', action='store_true')
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--refresh', action='store_true')
     args = parser.parse_args()
@@ -292,10 +325,21 @@ if __name__ == '__main__':
         if args.prepare or args.refresh:
             with exclusive(state.with_suffix(".lock")):
                 prepare(image, state, args.refresh)
-        elif args.place and re.fullmatch('[1-9][0-9]{0,18}', args.place) and sys.stdin.isatty() and sys.stdout.isatty():
-            launch(image, state, args.place)
+        elif args.place and re.fullmatch('[1-9][0-9]{0,18}', args.place):
+            label = os.getenv("TONIC_ACCOUNT_LABEL", "")
+            if args.dialog:
+                if sys.platform != "darwin" or not label:
+                    parser.error("The native prompt requires a labelled macOS launch.")
+            elif not (sys.stdin.isatty() and sys.stdout.isatty()):
+                parser.error("Use a private interactive terminal.")
+            with profile_lock.reserve(label):
+                if label:
+                    print(f"EasyAFK · {label} · Place {args.place}", flush=True)
+                launch(image, state, args.place, dialog=args.dialog)
         else:
             parser.error("Use a private interactive terminal with a numeric place ID.")
+    except profile_lock.AlreadyOpen as error:
+        raise SystemExit(str(error))
     except KeyboardInterrupt:
         raise SystemExit(130)
     except (sp.SubprocessError, OSError, ValueError, termios.error):

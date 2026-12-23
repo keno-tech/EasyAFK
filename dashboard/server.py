@@ -15,6 +15,8 @@ import sys
 
 import budget
 import watch
+import profile_lock
+from profile_lock import PROFILE
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = (HERE / "bridge.py").read_text()
@@ -179,9 +181,69 @@ class Worker:
         return self.shown(data)
 
 
+def open_account(body):
+    name, place = body.get("name"), body.get("place")
+    if (set(body) != {"op", "name", "place"} or not isinstance(name, str)
+            or not re.fullmatch(PROFILE, name) or not isinstance(place, str)
+            or not re.fullmatch("[1-9][0-9]{0,18}", place)):
+        raise ValueError
+    # Early feedback for an existing window. The launcher owns the actual
+    # lifetime lock, including races between requests from different tabs.
+    try:
+        with profile_lock.reserve(name):
+            pass
+    except profile_lock.AlreadyOpen as error:
+        return {"error": str(error)}
+    context = docker("context", "show")
+    # No shell, terminal or inherited dashboard streams. A running game
+    # survives a dashboard restart and is rediscovered through Docker.
+    return subprocess.Popen(
+        [sys.executable, str(HERE / "launch.py"), "--dialog", place],
+        cwd=HERE.parent, start_new_session=True,
+        env=dict(os.environ, DOCKER_CONTEXT=context, TONIC_ACCOUNT_LABEL=name),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Launches:
+    """Keep interactive launches separate, without opening stacked dialogs."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = None
+        self.last = None
+
+    def start(self, body):
+        with self.lock:
+            if self.pending:
+                return {"error": "Finish or cancel the current sign-in before starting another account."}
+            try:
+                proc = open_account(body)
+            except OSError:
+                return {"error": "Unable to start the local launcher. Check Docker and Python."}
+            if isinstance(proc, dict):
+                return proc
+            self.pending = (body["name"], proc)
+            self.last = None
+            return {"ok": True}
+
+    def status(self, clients):
+        with self.lock:
+            if self.pending:
+                name, proc = self.pending
+                if any(c["name"].lower() == name.lower() for c in clients):
+                    threading.Thread(target=proc.wait, daemon=True).start()
+                else:
+                    code = proc.poll()
+                    if code is None:
+                        return {"name": name, "state": "pending"}
+                    self.last = {"name": name, "state": "cancelled" if code == 130 else "failed"}
+                self.pending = None
+            return self.last
+
+
 class Fleet:
     def __init__(self, demos, endpoint=""):
         self.demos, self.endpoint = demos, endpoint
+        self.launches = Launches()
         self.workers = {}
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=10)
@@ -209,10 +271,11 @@ class Fleet:
 
     def discover(self):
         lines = docker("ps", "--no-trunc", "--filter", "label=" + LABEL,
-                       "--format", '{{.ID}} {{.Label "tonic.dashboard"}}').splitlines()
+                       "--format", '{{.ID}} {{.Label "tonic.dashboard"}} {{.Label "tonic.account"}}').splitlines()
         active = {}
         for row in reversed(lines):
             cid, _, tag = row.partition(" ")
+            tag, _, alias = tag.partition(" ")
             if not re.fullmatch("[0-9a-f]{64}", cid) or tag not in ("local", "demo"):
                 continue
             if self.demos:
@@ -223,7 +286,8 @@ class Fleet:
             worker = self.workers.get(cid)
             if worker is None:
                 self.serial += 1
-                worker = Worker(cid, f"Client {self.serial:02}", tag == "demo", self.endpoint)
+                name = alias if re.fullmatch(PROFILE, alias) else f"Client {self.serial:02}"
+                worker = Worker(cid, name, tag == "demo", self.endpoint)
             active[cid] = worker
         # Input must never wait on Docker discovery or departed workers.
         with self.lock:
@@ -232,8 +296,13 @@ class Fleet:
             old[cid].close()
         return list(active.values())
     def handle(self, body):
+        can_launch = sys.platform == "darwin" and not self.demos
+        if body.get("op") == "launch" and can_launch:
+            return self.launches.start(body)
         if body.get("op") == "list":
-            return {"clients": list(self.pool.map(Worker.status, self.snapshot()))}
+            clients = list(self.pool.map(Worker.status, self.snapshot()))
+            return {"canLaunch": can_launch, "clients": clients, "launch": self.launches.status(clients),
+                    "nativePrompt": can_launch}
         cmd = command(body)
         with self.lock:
             worker = self.workers.get(body.get("id"))

@@ -9,6 +9,7 @@ const TILE_TICK_MS = 1000;
 const MOVE_INTERVAL_MS = 16;
 const MODE_GRACE_MS = 6000;
 const WHEEL_STEP = 40;
+const FEATURED_GAMES = 8;
 const VIEWPORT = Object.freeze({ width: 1280, height: 720 });
 const SAVER = Object.freeze({ mode: 'minimal', fps: 1 });
 const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 15 });
@@ -32,11 +33,20 @@ const frameErrors = new Map(); // id -> { message, at }
 const framesInFlight = new Set();
 const visibleTiles = new Set();
 const busy = new Set();        // ids with a tune or shutdown in progress
+const accountViews = new Map(); // account label -> row elements
+let launchRequest = null; // Local request until the server acknowledges it.
 
 const state = {
   clients: [],
   loaded: false,
-  view: 'focus',
+  canLaunch: false,
+  nativePrompt: false,
+  launch: null,
+  view: 'overview',
+  filter: 'all',
+  sort: 'name',
+  picked: new Set(), // saved labels ticked for a bulk game change
+  profiles: [],    // validated copy of the shortcuts in browser storage
   selectedId: null,
   control: null,   // { id, since } - the only client that can receive input
   draftDirty: false,
@@ -131,12 +141,18 @@ function stateTone(value) {
   return /run|game|idle|ready/i.test(text) ? 'good' : '';
 }
 
-function toast(message, tone = '') {
+function toast(message, tone = '', action = null) {
   const node = element('div', 'toast', message);
   node.dataset.tone = tone;
+  if (action) {
+    const button = element('button', 'button', action.label);
+    button.type = 'button';
+    button.addEventListener('click', () => { node.remove(); action.run(); });
+    node.append(button);
+  }
   $('toasts').append(node);
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
-  setTimeout(() => node.remove(), tone === 'bad' ? 7000 : 3500);
+  setTimeout(() => node.remove(), tone === 'bad' || action ? 7000 : 3500);
 }
 
 /* ---------- Client list ---------- */
@@ -150,7 +166,17 @@ async function refreshList() {
   try {
     const data = await api({ op: 'list' });
     if (!Array.isArray(data.clients)) throw new Error('Unexpected response from the dashboard server');
-    if (epoch === state.epoch) acceptClients(data.clients);
+    state.canLaunch = Boolean(data.canLaunch);
+    state.nativePrompt = Boolean(data.nativePrompt);
+    if (epoch === state.epoch) {
+      const before = state.launch;
+      state.launch = data.launch || null;
+      if (before?.state === 'pending' && state.launch?.name === before.name) {
+        if (state.launch.state === 'cancelled') toast(`${before.name} sign-in cancelled or timed out.`);
+        if (state.launch.state === 'failed') toast(`${before.name} could not start. Check Docker, available memory and session validity.`, 'bad');
+      }
+      acceptClients(data.clients);
+    }
     setConnection(null);
   } catch (error) {
     setConnection(errorText(error));
@@ -171,6 +197,7 @@ function acceptClients(clients) {
   const previous = selected();
   state.clients = clients;
   if (previous && !isRendering(previous) && selected() && isRendering(selected())) wakeFocusLoop();
+  const firstLoad = !state.loaded;
   state.loaded = true;
   const ids = new Set(clients.map((client) => client.id));
   for (const id of [...frames.keys()]) if (!ids.has(id)) {
@@ -185,6 +212,9 @@ function acceptClients(clients) {
     if (!client) stopControl({ gone: true });
     else if (!isRendering(client) && settled) stopControl();
   }
+  // Focus needs a client. Later arrivals never pull the user out of the roster.
+  if (!clients.length) state.view = 'overview';
+  else if (firstLoad) state.view = 'focus';
   if (!ids.has(state.selectedId)) {
     state.selectedId = clients.length ? clients[0].id : null;
     state.draftDirty = false;
@@ -264,15 +294,27 @@ async function saverAll() {
   render();
 }
 
-async function shutdownSelected() {
-  const client = selected();
-  if (!client) return;
+async function confirmAction({ title, text, accept, cancel, danger = false }) {
   const dialog = $('confirm');
-  setText($('confirm-text'), `${client.name} will leave its place and its process will stop. Restart it from the terminal.`);
+  setText($('confirm-title'), title);
+  setText($('confirm-text'), text);
+  setText($('confirm-accept'), accept);
+  setText($('confirm-cancel'), cancel);
+  $('confirm-accept').className = `button ${danger ? 'danger' : 'primary'}`;
   dialog.returnValue = 'cancel';
   dialog.showModal();
   await new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
-  if (dialog.returnValue !== 'shutdown' || busy.has(client.id)) return;
+  return dialog.returnValue === 'accept';
+}
+
+async function shutdownSelected() {
+  const client = selected();
+  if (!client) return;
+  const confirmed = await confirmAction({
+    title: 'Shut down client?', text: `${client.name} will disconnect and stop.`,
+    accept: 'Shut down', cancel: 'Keep running', danger: true,
+  });
+  if (!confirmed || busy.has(client.id)) return;
   if (state.control && state.control.id === client.id) stopControl({ save: false });
   busy.add(client.id);
   render();
@@ -299,9 +341,9 @@ function selectClient(id) {
 }
 
 function setView(view) {
+  if (view === 'focus' && !selected()) return;
   if (view === 'overview') stopControl();
   state.view = view;
-  document.body.dataset.view = view;
   wakeFocusLoop();
   render();
 }
@@ -380,23 +422,238 @@ const tileObserver = new IntersectionObserver((entries) => {
 
 function render() {
   const { clients } = state;
-  $('empty').hidden = !state.loaded || clients.length > 0;
-  $('workspace').hidden = clients.length === 0;
+  const client = selected();
+  document.body.dataset.view = state.view;
+  $('focus').hidden = state.view !== 'focus' || !client;
+  $('accounts').hidden = $('popular').hidden = !state.canLaunch;
   setText($('total-clients'), state.loaded ? String(clients.length) : '–');
   setText($('total-rendering'), state.loaded ? String(clients.filter(isRendering).length) : '–');
   setText($('total-memory'), state.loaded
-    ? formatMemory(clients.reduce((sum, client) => sum + (client.container_kib ?? client.rss_kib ?? 0), 0)) : '–');
+    ? formatMemory(clients.reduce((sum, item) => sum + (item.container_kib ?? item.rss_kib ?? 0), 0)) : '–');
   $('saver-all').disabled = !clients.length || busy.size > 0;
   for (const button of document.querySelectorAll('[data-view-button]')) {
     button.setAttribute('aria-pressed', String(button.dataset.viewButton === state.view));
+    if (button.dataset.viewButton === 'focus') {
+      button.disabled = !client;
+      button.title = client ? '' : 'Start a client to use Focus';
+    }
   }
   renderTiles();
-  const client = selected();
+  renderRoster();
   if (client) {
     renderStage(client);
     renderPanels(client);
   }
 }
+
+/* ---------- Roster: running clients, then saved accounts that are not running ---------- */
+
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+const compareNames = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+const profileFor = (client) => (state.canLaunch && !client.demo
+  && state.profiles.find((profile) => sameName(profile.name, client.name))) || null;
+const isRunning = (name) => state.clients.some((client) => !client.demo && sameName(client.name, name));
+const gameName = (place) => byPlace.get(place)?.name || 'Custom game';
+
+function clientPlace(client) {
+  if (client.place_id != null) return String(client.place_id);
+  return profileFor(client)?.place || '';
+}
+
+function setArt(slot, place) {
+  if (slot.firstChild && slot.dataset.place === place) return;
+  slot.dataset.place = place;
+  slot.replaceChildren(cover(byPlace.get(place)));
+}
+
+function matchesSearch(name, place, query) {
+  if (!query) return true;
+  if (name.toLowerCase().includes(query) || place.includes(query)) return true;
+  const game = byPlace.get(place);
+  const plain = normalizeGame(query);
+  return Boolean(game) && (game.name.toLowerCase().includes(query)
+    || Boolean(plain && normalizeGame(game.name).includes(plain)));
+}
+
+function sortProfiles(profiles) {
+  if (state.sort === 'recent') return profiles; // Storage keeps the latest save first.
+  const byGame = (a, b) => gameName(a.place).localeCompare(gameName(b.place)) || compareNames(a, b);
+  return [...profiles].sort(state.sort === 'game' ? byGame : compareNames);
+}
+
+function renderRoster() {
+  const query = $('search').value.trim().toLowerCase();
+  const stopped = state.canLaunch ? state.profiles.filter((profile) => !isRunning(profile.name)) : [];
+  let running = 0;
+  for (const client of state.clients) {
+    const show = state.filter !== 'stopped' && matchesSearch(client.name, clientPlace(client), query);
+    tileViews.get(client.id).root.hidden = !show;
+    if (show) running += 1;
+  }
+  const saved = state.filter === 'running' ? []
+    : sortProfiles(stopped.filter((profile) => matchesSearch(profile.name, profile.place, query)));
+
+  $('roster-loading').hidden = state.loaded;
+  $('running-section').hidden = running === 0;
+  $('saved-section').hidden = saved.length === 0;
+  setText($('count-all'), state.loaded ? String(state.clients.length + stopped.length) : '');
+  setText($('count-running'), state.loaded ? String(state.clients.length) : '');
+  setText($('count-stopped'), state.loaded ? String(stopped.length) : '');
+  for (const button of document.querySelectorAll('[data-filter]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.filter === state.filter));
+  }
+  const names = new Set(stopped.map((profile) => profile.name));
+  if (state.loaded) state.picked = new Set([...state.picked].filter((name) => names.has(name)));
+  renderAccounts(saved);
+  renderSelection(saved);
+  renderRosterEmpty(state.loaded && !running && !saved.length, query);
+}
+
+function renderSelection(listed) {
+  const total = state.picked.size;
+  const shown = listed.filter((profile) => state.picked.has(profile.name)).length;
+  $('pick-all').checked = shown > 0 && shown === listed.length;
+  $('pick-all').indeterminate = shown > 0 && shown < listed.length;
+  $('bulk-bar').hidden = total === 0;
+  setText($('bulk-count'), `${total} selected${total > shown ? `, ${total - shown} not shown` : ''}`);
+}
+
+function pickAccounts(names, picked) {
+  const rest = [...state.picked].filter((name) => !names.includes(name));
+  state.picked = new Set(picked ? [...rest, ...names] : rest);
+  renderRoster();
+}
+
+function renderRosterEmpty(show, query) {
+  $('roster-empty').hidden = !show;
+  if (!show) return;
+  let title = 'No clients yet';
+  let text = 'Use the launch command to start one. It will appear here automatically.';
+  let action = '';
+  if (query) {
+    [title, text, action] = ['No matches', 'Try another account, game or Place ID.', 'Clear search'];
+  } else if (state.filter !== 'all') {
+    title = state.filter === 'running' ? 'Nothing is running' : 'No other saved accounts';
+    text = state.filter === 'running' ? 'Started clients appear here automatically.' : 'Every saved account is already running.';
+    if (state.filter === 'stopped' && (!state.canLaunch || !state.profiles.length)) text = 'There are no saved accounts to start.';
+    action = 'Show all';
+  } else if (state.canLaunch) {
+    [title, text, action] = ['Save your first account', 'Give it a label and a game, then start it from this list whenever you need it.', 'Add account'];
+  }
+  setText($('roster-empty-title'), title);
+  setText($('roster-empty-text'), text);
+  setText($('roster-empty-action'), action);
+  $('roster-empty-action').hidden = !action;
+}
+
+function resetFilters() {
+  $('search').value = '';
+  state.filter = 'all';
+  render();
+}
+
+function createAccountRow(name) {
+  const root = element('li', 'account');
+  const pick = element('label', 'pick');
+  const check = element('input');
+  check.type = 'checkbox';
+  check.setAttribute('aria-label', `Select ${name}`);
+  check.addEventListener('change', () => pickAccounts([name], check.checked));
+  pick.append(check);
+  const art = element('span', 'art');
+  const label = element('span', 'account-name', name);
+  const game = element('span', 'account-game');
+  const place = element('span', 'account-place');
+  const status = element('span', 'account-status state');
+  const actions = element('span', 'account-actions');
+  const edit = element('button', 'button icon-only quiet');
+  edit.type = 'button';
+  edit.title = 'Edit account';
+  edit.setAttribute('aria-label', `Edit ${name}`);
+  edit.append(svgUse('#i-edit', 'icon'));
+  edit.addEventListener('click', () => editProfile(name));
+  const start = element('button', 'button start');
+  start.type = 'button';
+  start.setAttribute('aria-label', `Start ${name}`);
+  const startLabel = element('span', '', 'Start');
+  start.append(svgUse('#i-play', 'icon'), startLabel);
+  start.addEventListener('click', () => launchProfile(name));
+  label.title = name;
+  actions.append(edit, start);
+  root.append(pick, art, label, game, place, status, actions);
+  return { root, check, art, game, place, status, start, startLabel };
+}
+
+function renderAccounts(profiles) {
+  const names = new Set(profiles.map((profile) => profile.name));
+  for (const [name, view] of [...accountViews]) if (!names.has(name)) {
+    view.root.remove();
+    accountViews.delete(name);
+  }
+  const list = $('saved-profiles');
+  profiles.forEach(({ name, place }, index) => {
+    if (!accountViews.has(name)) accountViews.set(name, createAccountRow(name));
+    const view = accountViews.get(name);
+    if (list.children[index] !== view.root) list.insertBefore(view.root, list.children[index] || null);
+    const current = launchRequest || state.launch;
+    const launch = current && sameName(name, current.name) ? current.state : null;
+    view.check.checked = state.picked.has(name);
+    view.root.dataset.picked = String(view.check.checked);
+    setArt(view.art, place);
+    setText(view.game, gameName(place));
+    view.game.title = `${gameName(place)}, Place ID ${place}`;
+    setText(view.place, place);
+    const messages = { pending: 'Starting…', cancelled: 'Cancelled', failed: 'Launch failed' };
+    setText(view.status, messages[launch] || 'Not running');
+    view.status.dataset.tone = launch === 'pending' ? 'wait' : launch === 'failed' ? 'bad' : '';
+    view.root.dataset.launched = String(launch === 'pending');
+    view.start.disabled = current?.state === 'pending';
+    view.start.title = view.start.disabled ? 'Finish or cancel the current macOS sign-in first.' : '';
+    setText(view.startLabel, launch === 'pending' ? 'Starting…' : launch ? 'Retry' : 'Start');
+  });
+}
+
+async function launchProfile(name) {
+  const profile = state.profiles.find((item) => item.name === name);
+  if (!profile || launchRequest || state.launch?.state === 'pending') return;
+  if (!state.nativePrompt) return toast('Restart the dashboard server to enable macOS sign-in.', 'bad');
+  launchRequest = { name, state: 'pending' };
+  render();
+  try {
+    await api({ op: 'launch', name, place: profile.place });
+    state.epoch += 1;
+    state.launch = launchRequest;
+    toast(`Preparing ${name}. Complete the private macOS prompt when it appears.`);
+  } catch (error) {
+    toast(`${name}: ${errorText(error)}`, 'bad');
+  } finally {
+    launchRequest = null;
+    render();
+  }
+}
+
+$('search').addEventListener('input', renderRoster);
+$('pick-all').addEventListener('change', () => pickAccounts([...accountViews.keys()], $('pick-all').checked));
+$('bulk-clear').addEventListener('click', () => pickAccounts([...state.picked], false));
+$('bulk-assign').addEventListener('click', openBulkAssign);
+$('sort').addEventListener('change', () => { state.sort = $('sort').value; renderRoster(); });
+for (const button of document.querySelectorAll('[data-filter]')) {
+  button.addEventListener('click', () => { state.filter = button.dataset.filter; renderRoster(); });
+}
+$('roster-empty-action').addEventListener('click', () => {
+  if ($('search').value.trim() || state.filter !== 'all') {
+    resetFilters();
+    $('search').focus();
+  } else openProfiles();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (inputLive() || document.querySelector('dialog[open]')
+    || event.target.closest?.('input, select, textarea')) return;
+  event.preventDefault();
+  $('search').focus();
+  $('search').select();
+});
 
 function createTile(id) {
   const root = element('li', 'tile');
@@ -413,6 +670,8 @@ function createTile(id) {
   pattern.append(svgUse('#test-pattern'), plate);
   const note = element('span', 'shot-note');
   shot.append(image, pattern, note);
+  const art = element('span', 'art');
+  note.append(art, element('span'));
   const body = element('span', 'tile-body');
   const name = element('span', 'tile-name');
   const status = element('span', 'state');
@@ -429,9 +688,17 @@ function createTile(id) {
     const client = findClient(id);
     if (client) applySettings(id, isRendering(client) ? SAVER : PREVIEW);
   });
-  root.append(main, toggle);
+  const edit = element('button', 'tile-edit');
+  edit.type = 'button';
+  edit.title = 'Edit account';
+  edit.append(svgUse('#i-edit', 'icon'));
+  edit.addEventListener('click', () => {
+    const profile = findClient(id) && profileFor(findClient(id));
+    if (profile) editProfile(profile.name);
+  });
+  root.append(main, edit, toggle);
   tileObserver.observe(root);
-  return { root, main, image, pattern, note, name, status, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
+  return { root, main, image, pattern, note, art, edit, name, status, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
 }
 
 function renderTiles() {
@@ -478,10 +745,15 @@ function renderTile(client) {
   view.note.hidden = Boolean(frame);
   let note = 'Preview off';
   if (rendering) note = failure ? 'Preview unavailable' : 'Waiting for frame';
-  setText(view.note, client.demo ? `Demo: ${note.toLowerCase()}` : note);
+  view.note.title = note;
+  view.note.dataset.error = String(rendering && Boolean(failure));
+  setArt(view.art, clientPlace(client));
+  setText(view.note.lastChild, note);
 
   setText(view.name, client.name);
   view.name.title = client.name;
+  view.edit.hidden = !profileFor(client);
+  view.edit.setAttribute('aria-label', `Edit ${client.name}`);
   setText(view.status, controlled ? 'You have control' : formatState(client.state));
   view.status.dataset.tone = controlled ? 'wait' : stateTone(client.state);
   const mode = rendering ? 'Render' : 'Minimal';
@@ -514,12 +786,12 @@ function renderStage(client) {
 
   $('stage-empty').hidden = Boolean(frame);
   if (!frame && rendering) {
-    setText($('stage-empty-title'), failure ? 'Preview unavailable' : 'Waiting for the first frame');
+    setText($('stage-empty-title'), failure ? 'Preview unavailable' : 'Waiting for preview');
     setText($('stage-empty-text'), failure ? failure.message : '');
   } else if (!frame) {
     setText($('stage-empty-title'), client.mode ? 'Preview is off' : 'Client is starting');
     setText($('stage-empty-text'), client.mode
-      ? 'Minimal mode does not render. Take control to see this client.' : '');
+      ? 'Show the preview to watch, or take control to play.' : '');
   }
 
   let frameStatus = '';
@@ -535,9 +807,9 @@ function renderInput() {
   stage.dataset.control = state.control ? (live ? 'live' : 'paused') : 'off';
   const status = $('input-status');
   status.dataset.live = String(live);
-  let text = 'View only. Take control to send mouse and keys.';
-  if (live) text = state.lastInput || 'Input is live: mouse, WASD and Space. Esc releases.';
-  else if (state.control) text = 'Input paused. Click the preview to resume.';
+  let text = 'View only';
+  if (live) text = state.lastInput || 'Mouse · WASD · Space · Esc to release';
+  else if (state.control) text = 'Paused · Click preview to resume';
   setText(status, text);
   for (const button of $('keypad').children) {
     button.disabled = !state.control;
@@ -547,6 +819,16 @@ function renderInput() {
 
 function renderPanels(client) {
   const working = busy.has(client.id);
+  const place = clientPlace(client);
+  const mode = isRendering(client) ? 'CPU render' : 'Minimal';
+  setArt($('focus-art'), place);
+  setArt($('stage-art'), place);
+  setText($('focus-game'), [place && gameName(place),
+    client.mode && `${mode} at ${client.fps} FPS${client.parked ? ', parked' : ''}`].filter(Boolean).join(' · '));
+  $('focus-edit').hidden = !profileFor(client);
+  $('focus-preview').disabled = working || Boolean(state.control);
+  setText($('focus-preview-label'), isRendering(client) ? 'Hide preview' : 'Show preview');
+  $('focus-preview-icon').setAttribute('href', isRendering(client) ? '#i-eye-off' : '#i-eye');
   setText($('focus-name'), client.name);
   $('focus-demo').hidden = !client.demo;
   setText($('focus-state'), formatState(client.state));
@@ -559,9 +841,9 @@ function renderPanels(client) {
   $('preset-saver').disabled = working;
   $('preset-manual').disabled = working;
   if (!state.draftDirty) {
-    const { mode, fps } = client.mode ? client : SAVER; // A starting client has no settings yet.
-    for (const input of $('tune-form').elements.mode) input.checked = input.value === mode;
-    $('fps-range').value = $('fps-number').value = String(fps);
+    const settings = client.mode ? client : SAVER; // A starting client has no settings yet.
+    for (const input of $('tune-form').elements.mode) input.checked = input.value === settings.mode;
+    $('fps-range').value = $('fps-number').value = String(settings.fps);
   }
   $('apply').disabled = working || !state.draftDirty;
   setText($('fact-place'), client.place_id == null ? 'None' : String(client.place_id));
@@ -785,6 +1067,14 @@ $('control').addEventListener('click', () => {
 $('preset-saver').addEventListener('click', () => applySettings(state.selectedId, SAVER));
 $('preset-manual').addEventListener('click', () => takeControl(MANUAL));
 $('saver-all').addEventListener('click', saverAll);
+$('focus-preview').addEventListener('click', () => {
+  const client = selected();
+  if (client && !state.control) applySettings(client.id, isRendering(client) ? SAVER : PREVIEW);
+});
+$('focus-edit').addEventListener('click', () => {
+  const profile = selected() && profileFor(selected());
+  if (profile) editProfile(profile.name);
+});
 $('shutdown').addEventListener('click', shutdownSelected);
 
 $('tune-form').addEventListener('input', (event) => {
@@ -804,7 +1094,7 @@ $('tune-form').addEventListener('submit', (event) => {
 for (const button of document.querySelectorAll('[data-view-button]')) {
   button.addEventListener('click', () => setView(button.dataset.viewButton));
 }
-document.querySelector('[data-copy]').addEventListener('click', async () => {
+for (const button of document.querySelectorAll('[data-copy]')) button.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(COMMAND);
     toast('Command copied');
@@ -824,5 +1114,340 @@ document.addEventListener('visibilitychange', () => {
   tileStep();
 });
 
+/* ---------- Local account shortcuts ---------- */
+
+const profileKey = 'easyafk.profiles.v1';
+const profileMessage = (text) => setText($('profile-message'), text);
+
+const picker = $('game-picker');
+const gameSearch = $('game-search');
+const placeInput = $('profile-place');
+const catalog = $('game-catalog');
+const games = [...catalog.content.children].map((img, index) => ({
+  name: img.alt, place: img.dataset.place, img, rank: index + 1,
+}));
+const byPlace = new Map(games.map(game => [game.place, game]));
+const validPlace = value => /^[1-9][0-9]{0,18}$/.test(value);
+const normalizeGame = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+let matchesShown = [];
+let highlighted = -1;
+let editing = '';
+let assigning = []; // labels receiving one game, or empty when editing a single account
+setText($('chart-date'), catalog.dataset.date);
+
+function cover(game) {
+  if (!game?.img?.hasAttribute('src')) return svgUse('#i-logo', 'cover fallback');
+  const image = game.img.cloneNode();
+  image.alt = '';
+  image.className = 'cover';
+  image.loading = 'lazy';
+  return image;
+}
+
+function gameInfo(game) {
+  const info = element('span', 'game-info');
+  info.append(element('strong', '', game.name), element('small', '', 'Place ID ' + game.place));
+  return info;
+}
+
+function highlight(index, scroll = true) {
+  picker.children[highlighted]?.setAttribute('aria-selected', 'false');
+  highlighted = index;
+  const row = picker.children[index];
+  if (!row) return gameSearch.removeAttribute('aria-activedescendant');
+  row.setAttribute('aria-selected', 'true');
+  gameSearch.setAttribute('aria-activedescendant', row.id);
+  if (scroll) row.scrollIntoView({ block: 'nearest' });
+}
+
+function showGames(open, browseAll = false) {
+  $('suggestions').hidden = !open;
+  $('chosen-game').hidden = open || !placeInput.value;
+  gameSearch.setAttribute('aria-expanded', String(open));
+  if (!open) return highlight(-1);
+  const raw = browseAll ? '' : gameSearch.value.trim();
+  const query = normalizeGame(raw);
+  matchesShown = games.filter(game => !raw || game.place.includes(raw)
+    || (query && normalizeGame(game.name).includes(query)));
+  if (validPlace(raw)) {
+    matchesShown = [byPlace.get(raw) || { name: 'Use custom Place ID', place: raw },
+      ...matchesShown.filter(game => game.place !== raw)];
+  } else if (raw) {
+    matchesShown.sort((a, b) => Number(normalizeGame(b.name).startsWith(query))
+      - Number(normalizeGame(a.name).startsWith(query)));
+  }
+  setText($('match-count'), raw ? matchesShown.length + ' results' : 'Top playing now · ' + games.length);
+  picker.replaceChildren(...matchesShown.map((game, index) => {
+    const row = element('div', 'game-row');
+    row.id = 'game-' + game.place;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', 'false');
+    row.append(cover(game), gameInfo(game), element('small', 'rank', game.rank ? '#' + game.rank : 'Custom'));
+    row.onmousedown = event => event.preventDefault();
+    row.onclick = () => selectGame(game);
+    return row;
+  }));
+  picker.scrollTop = 0;
+  if (!matchesShown.length) picker.append(element('div', 'no-games', 'No games found. Try a shorter name or a numeric Place ID.'));
+  highlight(matchesShown.length ? 0 : -1, false);
+}
+
+function selectGame(game) {
+  placeInput.value = game.place;
+  gameSearch.value = game.rank ? game.name : game.place;
+  gameSearch.setCustomValidity('');
+  $('chosen-game').replaceChildren(cover(game), gameInfo(byPlace.get(game.place) ||
+    { name: 'Custom game', place: game.place }), svgUse('#i-check', 'icon check'));
+  showGames(false);
+}
+
+gameSearch.onfocus = () => {
+  if (placeInput.value) gameSearch.select();
+  else showGames(true);
+};
+gameSearch.oninput = event => {
+  placeInput.value = '';
+  gameSearch.setCustomValidity('');
+  showGames(true);
+  const typed = gameSearch.value;
+  const first = matchesShown[0];
+  if (first && (matchesShown.length === 1 || validPlace(typed.trim()))) {
+    placeInput.value = first.place;
+  }
+  // Select only the suggested suffix so the next keystroke replaces it.
+  if (first && event.inputType === 'insertText' && !event.isComposing
+      && typed.length >= 2 && gameSearch.selectionStart === typed.length
+      && first.name.toLowerCase().startsWith(typed.toLowerCase()) && !validPlace(typed)) {
+    gameSearch.value = first.name;
+    gameSearch.setSelectionRange(typed.length, first.name.length);
+    placeInput.value = first.place;
+  }
+};
+gameSearch.onkeydown = event => {
+  if (event.isComposing) return;
+  const open = !$('suggestions').hidden;
+  if (event.key === 'Escape' && open) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (placeInput.value) selectGame(byPlace.get(placeInput.value) || { place: placeInput.value });
+    else showGames(false);
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!open) showGames(true, true);
+    else if (matchesShown.length) highlight((highlighted + (event.key === 'ArrowDown' ? 1 : -1)
+      + matchesShown.length) % matchesShown.length);
+  } else if (open && (event.key === 'Enter' || event.key === 'Tab')) {
+    if (event.key === 'Enter') event.preventDefault();
+    if (highlighted >= 0 && (event.key === 'Enter' || gameSearch.value.trim())) selectGame(matchesShown[highlighted]);
+    else if (event.key === 'Tab') showGames(false);
+  }
+};
+$('toggle-games').onclick = () => {
+  const open = !$('suggestions').hidden;
+  gameSearch.focus();
+  if (open && placeInput.value) selectGame(byPlace.get(placeInput.value) || { place: placeInput.value });
+  else showGames(!open, true);
+};
+$('browse-games').onclick = () => openProfiles(null, true);
+for (const game of games.slice(0, FEATURED_GAMES)) {
+  const item = element('li');
+  const card = element('button', 'game-card');
+  card.type = 'button';
+  card.title = `Add an account for ${game.name}`;
+  card.append(cover(game), element('span', '', game.name));
+  card.onclick = () => openProfiles(game);
+  item.append(card);
+  $('featured-games').append(item);
+}
+
+function savedProfiles() {
+  const profiles = JSON.parse(localStorage.getItem(profileKey) || '[]');
+  return profiles.filter(p => typeof p?.name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/.test(p.name)
+    && typeof p.place === 'string' && /^[1-9][0-9]{0,18}$/.test(p.place));
+}
+
+function loadProfiles() {
+  try {
+    state.profiles = savedProfiles();
+  } catch {
+    toast('Unable to read saved accounts from browser storage.', 'bad');
+  }
+  render();
+}
+
+function saveProfiles(profiles) {
+  localStorage.setItem(profileKey, JSON.stringify(profiles));
+  state.profiles = profiles;
+  render();
+}
+
+function resetProfile() {
+  editing = '';
+  assigning = [];
+  $('bulk-names').hidden = true;
+  $('name-field').hidden = $('profile-name').disabled = false;
+  setText($('editor-title'), 'Add account');
+  setText($('save-profile'), 'Save account');
+  $('save-another').hidden = false;
+  $('remove-profile').hidden = true;
+  $('profile-name').readOnly = false;
+  setText($('name-hint'), 'Letters, numbers, underscores and hyphens.');
+  $('profile-name').value = gameSearch.value = placeInput.value = '';
+  gameSearch.setCustomValidity('');
+  profileMessage('');
+  showGames(true);
+}
+
+function openProfiles(game, browse = false) {
+  stopControl();
+  resetProfile();
+  if (game) selectGame(game);
+  $('profiles').showModal();
+  (browse ? gameSearch : $('profile-name')).focus();
+}
+
+function editProfile(name) {
+  const profile = state.profiles.find((item) => item.name === name);
+  if (!profile) return;
+  stopControl();
+  resetProfile();
+  editing = name;
+  setText($('editor-title'), `Edit ${name}`);
+  setText($('save-profile'), 'Save changes');
+  $('save-another').hidden = true;
+  $('remove-profile').hidden = false;
+  $('profile-name').value = name;
+  if (isRunning(name)) { // The running client keeps the label it started with.
+    $('profile-name').readOnly = true;
+    setText($('name-hint'), 'Shut down this client to rename it. A new game applies the next time you start it.');
+  }
+  selectGame(byPlace.get(profile.place) || { place: profile.place });
+  $('profiles').showModal();
+  gameSearch.focus();
+}
+
+const countAccounts = (count) => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+
+function openBulkAssign() {
+  if (!state.picked.size) return;
+  stopControl();
+  resetProfile();
+  assigning = [...state.picked].sort((a, b) => compareNames({ name: a }, { name: b }));
+  setText($('editor-title'), `Assign a game to ${countAccounts(assigning.length)}`);
+  setText($('bulk-names'), assigning.join(', '));
+  $('bulk-names').hidden = false;
+  $('name-field').hidden = $('profile-name').disabled = true;
+  $('save-another').hidden = true;
+  setText($('save-profile'), 'Assign game');
+  $('profiles').showModal();
+  gameSearch.focus();
+}
+
+async function assignGame(place) {
+  const names = new Set(assigning);
+  const count = countAccounts(names.size);
+  const label = byPlace.get(place)?.name || `Place ID ${place}`;
+  const confirmed = await confirmAction({
+    title: `Assign to ${count}?`,
+    text: `${label} replaces the saved game for ${count}. Nothing will start.`,
+    accept: `Assign to ${count}`, cancel: 'Go back',
+  });
+  if (!confirmed) return;
+  try {
+    const profiles = savedProfiles();
+    const changed = profiles.filter((profile) => names.has(profile.name)).length;
+    saveProfiles(profiles.map((profile) => (names.has(profile.name) ? { ...profile, place } : profile)));
+    pickAccounts([...names], false);
+    $('profiles').close();
+    toast(`${label} assigned to ${countAccounts(changed)}`);
+  } catch {
+    profileMessage('Unable to save. Allow local storage in this browser.');
+  }
+}
+
+function revealAccount(name) {
+  const root = accountViews.get(name)?.root;
+  if (!root) return;
+  root.scrollIntoView({ block: 'nearest' });
+  root.dataset.fresh = 'true';
+  setTimeout(() => delete root.dataset.fresh, 1600);
+}
+
+function saveProfile(addAnother) {
+  const name = $('profile-name').value;
+  const place = placeInput.value;
+  profileMessage('');
+  if (!validPlace(place)) {
+    gameSearch.setCustomValidity('Choose a game or enter a numeric Place ID.');
+    gameSearch.reportValidity();
+    return;
+  }
+  if (assigning.length) {
+    assignGame(place);
+    return;
+  }
+  try {
+    const others = savedProfiles().filter((profile) => profile.name !== editing);
+    if (others.some((profile) => sameName(profile.name, name))) {
+      profileMessage(`${name} is already saved. Choose another label.`);
+      $('profile-name').focus();
+      return;
+    }
+    saveProfiles([{ name, place }, ...others]);
+  } catch {
+    profileMessage('Unable to save. Allow local storage in this browser.');
+    return;
+  }
+  if (addAnother) {
+    resetProfile();
+    selectGame(byPlace.get(place) || { place });
+    profileMessage(`Saved ${name}. Enter the next label.`);
+    $('profile-name').focus();
+    return;
+  }
+  $('profiles').close();
+  if (!isRunning(name) && !accountViews.has(name)) resetFilters();
+  revealAccount(name);
+  toast(`Saved ${name}`);
+}
+
+function removeProfile() {
+  const name = editing;
+  let removed;
+  try {
+    const profiles = savedProfiles();
+    removed = profiles.find((profile) => profile.name === name);
+    saveProfiles(profiles.filter((profile) => profile.name !== name));
+  } catch {
+    profileMessage('Unable to update browser storage.');
+    return;
+  }
+  $('profiles').close();
+  toast(`Removed ${name} from this browser.`, '', removed && { label: 'Undo', run: () => restoreProfile(removed) });
+}
+
+function restoreProfile(profile) {
+  try {
+    const profiles = savedProfiles();
+    if (!profiles.some((item) => sameName(item.name, profile.name))) saveProfiles([profile, ...profiles]);
+  } catch {
+    toast(`Unable to restore ${profile.name}. Browser storage is blocked.`, 'bad');
+  }
+}
+
+$('accounts').onclick = () => openProfiles();
+$('close-profiles').onclick = () => $('profiles').close();
+$('remove-profile').onclick = removeProfile;
+$('save-another').onclick = () => { if ($('profile-form').reportValidity()) saveProfile(true); };
+$('profile-form').onsubmit = (event) => {
+  event.preventDefault();
+  saveProfile(false);
+};
+// Another tab may add or remove accounts.
+window.addEventListener('storage', (event) => {
+  if (event.key === profileKey || event.key === null) loadProfiles();
+});
+
+loadProfiles();
 refreshList();
 tileStep();
