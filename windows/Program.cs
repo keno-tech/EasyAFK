@@ -25,9 +25,10 @@ internal sealed class Launcher : Form
     static readonly string Log = Path.Combine(Root, "setup.log");
     static readonly object LogLock = new object();
     readonly Label title = new Label(), info = new Label(), status = new Label();
-    readonly Button action = new Button(), join = new Button(), log = new Button();
-    readonly TextBox place = new TextBox();
+    readonly Button action = new Button(), log = new Button();
     readonly ProgressBar progress = new ProgressBar();
+    readonly AccountsPanel accounts;
+    int accountsHeight, infoHeight;
     Process server;
     string distro;
     bool busy, ready, closing;
@@ -35,6 +36,7 @@ internal sealed class Launcher : Form
     [STAThread]
     static void Main()
     {
+        EmbeddedBrowser.Register();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         using (var mutex = new Mutex(true, @"Local\TonicDashboardSetup", out bool first))
@@ -65,18 +67,22 @@ internal sealed class Launcher : Form
         Add(progress, 28, 221, 474, 7, "");
         Add(action, 28, 254, 168, 43, "Install");
         Add(log, 340, 254, 162, 43, "View setup log");
-        Add(place, 28, 109, 266, 32, "");
-        Add(join, 308, 105, 194, 37, "Start client");
-        info.SendToBack();
-        place.Visible = join.Visible = false;
+        var store = new AccountStore(Path.Combine(Root, "accounts.dat"));
+        accounts = new AccountsPanel(store, Path.Combine(Root, "browser"), text => Report(text, 100), StartClient) {
+            Location = new Point(28, 100), Visible = false
+        };
+        Controls.Add(accounts);
         action.BackColor = Color.FromArgb(81, 224, 194);
         action.ForeColor = BackColor;
         action.Click += async (s, e) => { if (ready) Open(Url); else await Install(); };
-        join.Click += (s, e) => StartClient();
         log.Click += (s, e) => {
             if (File.Exists(Log)) Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + Log + "\"");
         };
         log.Enabled = File.Exists(Log);
+        Shown += (s, e) => {
+            if (store.SetAside != null)
+                MessageBox.Show(this, "Windows could not decrypt your saved accounts, so the list is empty. This happens if the file came from another PC or Windows user.\n\nThe old file was kept at " + store.SetAside, Text);
+        };
         Shown += async (s, e) => { if (File.Exists(Ready) || (File.Exists(Exe) && Application.ExecutablePath.Equals(Exe, StringComparison.OrdinalIgnoreCase))) await Install(); };
         FormClosing += (s, e) => {
             if (busy && e.CloseReason == CloseReason.UserClosing) {
@@ -254,6 +260,9 @@ internal sealed class Launcher : Form
         throw new Exception("Windows could not reach the dashboard. Check WSL localhost forwarding.");
     }
 
+    static string Helper(string target, string resource) =>
+        "cat > /home/tonic/" + target + " <<'END_HELPER'\n" + Resource(resource) + "\nEND_HELPER\n";
+
     bool Setup()
     {
         int build;
@@ -268,13 +277,15 @@ internal sealed class Launcher : Form
         if (Run(Linux("root", "/bin/bash -s"), Resource("linux.sh")) != 0)
             throw new Exception("Linux prerequisites failed. See the setup log for details.");
         if (!File.Exists(Ready) || Run(Linux("tonic", "/usr/bin/test -x /home/tonic/Tonic/scripts/dashboard"), null, false) != 0 ||
-            Run(Linux("tonic", "/usr/bin/test -f /home/tonic/client.sh"), null, false) != 0 ||
             Run(Linux("tonic", "/usr/bin/docker image inspect tonic-local:dev"), null, false) != 0) {
             Report("Building EasyAFK and testing offline. This can take several minutes.", 68);
-            string script = Resource("setup.sh") + "\ncat > /home/tonic/client.sh <<'END_CLIENT'\n" + Resource("client.sh") + "\nEND_CLIENT\ncat > /home/tonic/dashboard-host.py <<'END_HOST'\n" + Resource("host.py") + "\nEND_HOST\n";
-            if (Run(Linux("tonic", "/bin/bash -s"), script) != 0)
+            if (Run(Linux("tonic", "/bin/bash -s"), Resource("setup.sh")) != 0)
                 throw new Exception("EasyAFK build or offline test failed. Check the log and retry.");
         }
+        // Written on every start, so installs from an older launcher get the current helpers.
+        string helpers = "set -e\n" + Helper("client.sh", "client.sh") + Helper("dashboard-host.py", "host.py") + Helper("session.py", "session.py");
+        if (Run(Linux("tonic", "/bin/bash -s"), helpers) != 0)
+            throw new Exception("Could not update the EasyAFK helper scripts. Check the log and retry.");
         StartDashboard();
         File.WriteAllText(Ready, distro);
         return true;
@@ -295,10 +306,9 @@ internal sealed class Launcher : Form
             }
             ready = true;
             title.Text = "EasyAFK is running";
-            info.Text = "Enter your Roblox place ID to launch a test client.";
-            place.Visible = join.Visible = true;
-            place.BringToFront(); join.BringToFront();
-            Report("Use the hidden prompt in the new terminal for each test account. Closing this window stops the dashboard only.", 100);
+            info.Text = "Select accounts, then enter a place ID below the list.";
+            ShowAccounts(true);
+            Report("Saved accounts are encrypted for your Windows user. With none selected, the client asks for a session instead.", 100);
             action.Text = "Open dashboard";
             try { Open(Url); } catch { Report("Open " + Url + " in your browser.", 100); }
         }
@@ -313,23 +323,66 @@ internal sealed class Launcher : Form
     void Failed(string message)
     {
         ready = false;
-        place.Visible = join.Visible = false;
+        ShowAccounts(false);
         title.Text = "Setup paused";
         info.Text = message;
         Report("Review the setup log, then retry. No PC restart happens automatically.", 0);
         action.Text = "Retry";
     }
 
-    void StartClient()
+    /// <summary>Make room for the account list. Uses its actual height, which depends on display scaling.</summary>
+    void ShowAccounts(bool show)
     {
-        string id = place.Text.Trim();
-        if (!Regex.IsMatch(id, @"\A[1-9][0-9]{0,18}\z")) { Report("Enter a numeric place ID.", 100); return; }
-        try {
-            Process.Start(new ProcessStartInfo(Wsl, "-d " + distro +
-                " -u tonic --cd /home/tonic/Tonic --exec /bin/bash /home/tonic/client.sh " + id) {
-                UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal
-            });
+        if (accounts.Visible == show) return;
+        if (show) { accountsHeight = accounts.Bottom + 8 - status.Top; infoHeight = info.Height; }
+        int shift = show ? accountsHeight : -accountsHeight;
+        ClientSize = new Size(ClientSize.Width, ClientSize.Height + shift);
+        foreach (Control c in new Control[] { status, progress, action, log }) c.Top += shift;
+        info.Height = show ? accounts.Top - info.Top : infoHeight;
+        accounts.Visible = show;
+    }
+
+    async Task StartClient(string place, Account account)
+    {
+        string command = "-d " + distro + " -u tonic --cd /home/tonic/Tonic --exec /bin/bash /home/tonic/client.sh " + place;
+        Process offer = null;
+        if (account != null) {
+            string handoff = Guid.NewGuid().ToString("N");
+            offer = await Offer(handoff, account.Session);
+            command += " " + handoff;
         }
-        catch (Exception e) { Report(e.Message, 100); }
+        try {
+            var terminal = Process.Start(new ProcessStartInfo(Wsl, command) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal });
+            if (offer == null || terminal == null) return;
+            terminal.EnableRaisingEvents = true;
+            terminal.Exited += (s, e) => Withdraw(offer);
+        }
+        catch { Withdraw(offer); throw; }
+    }
+
+    /// <summary>Queue a session inside Linux for one terminal to collect. It waits until its input closes.</summary>
+    async Task<Process> Offer(string handoff, string session)
+    {
+        var offer = new Process { StartInfo = Quiet("-d " + distro +
+            " -u tonic --cd / --exec python3 -u /home/tonic/session.py offer " + handoff) };
+        offer.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) Record(e.Data.Replace("\0", "")); };
+        offer.Start();
+        try {
+            offer.BeginErrorReadLine();
+            var bytes = Encoding.ASCII.GetBytes(session + "\n");
+            await offer.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
+            await offer.StandardInput.BaseStream.FlushAsync();
+            var reply = offer.StandardOutput.ReadLineAsync();
+            if (await Task.WhenAny(reply, Task.Delay(20000)) == reply && await reply == "ready") return offer;
+            throw new Exception("Could not pass the saved session to Linux. See the setup log.");
+        }
+        catch { Withdraw(offer); throw; }
+    }
+
+    static void Withdraw(Process offer)
+    {
+        if (offer == null) return;
+        try { offer.StandardInput.Close(); }
+        catch (Exception e) when (e is IOException || e is InvalidOperationException) { } // Already gone.
     }
 }

@@ -161,7 +161,8 @@ multiple clients are present. The benchmark samples the live dashboard
 For a fair comparison, keep the same scene and wait at least 30 seconds
 after joining. Run `python3 -B scripts/test-launch.py` for the offline
 capacity, cache integrity, join and hidden input tests, and
-`python3 -B scripts/test-budget.py` for parking and lost connections.
+`python3 -B scripts/test-budget.py` for parking and lost connections. On Linux,
+`python3 -B scripts/test-session.py` covers the Windows saved-account handoff.
 
 ## Single-place check
 
@@ -215,6 +216,9 @@ tell you whether a server connection occurred.
 
 ## Privacy boundaries
 
+- The Windows launcher can [save accounts](windows/README.md#saved-accounts). It keeps
+  their sessions on disk, encrypted for the current Windows user. The dashboard,
+  the Linux scripts and the runtime do not save sessions.
 - Dashboard sessions store downloads, decompressed game assets and patch
   backups in a dedicated anonymous Docker volume per client. After loading,
   the launcher asks Linux to release cold file pages. The cache can contain

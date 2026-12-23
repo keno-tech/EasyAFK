@@ -11,15 +11,34 @@ Plan for several gigabytes of downloads and a first-time Linux build.
    from your desktop. Windows security policy may block unsigned apps.
 3. The launcher builds EasyAFK, runs offline checks and opens the dashboard
    at http://127.0.0.1:8765/. Keep the launcher open.
-4. For authorized testing, enter a numeric place ID in the launcher
-   and choose **Start client**. The session prompt is in the new Linux
-   terminal. Use a separate test account and leave its terminal open.
-   Never type a password, session value or authentication code in the
-   place ID field. Repeat with a different test account for each client.
+4. Choose **Add account** and sign in on the Roblox page that opens. This is
+   needed once per account. To skip the browser, choose **Paste session** and
+   paste the account's .ROBLOSECURITY value instead.
+5. For authorized testing, select one or more accounts, enter a numeric place
+   ID and choose **Start client**. Each account gets its own Linux terminal.
+   Leave those terminals open. With no account selected, the terminal asks for
+   a session and does not save it. Never type a password, session value or
+   authentication code in the place ID field.
 
 EasyAFK is unofficial. Roblox can block a session or take action against
 an account. Successful installation does not establish game compatibility.
 Stop if Roblox declines the session. See the main README for account risks.
+
+## Saved accounts
+
+- Accounts are saved in `%LOCALAPPDATA%\Tonic\accounts.dat`: username, user ID,
+  session and last use. Windows encrypts the file for your Windows user, so
+  other users and other PCs cannot read it. Programs you run as yourself can
+  still decrypt it. Passwords are never saved.
+- The launcher asks Roblox who the session belongs to when you add an account
+  and each time you start it. If Roblox rejects a session, add the account
+  again. The saved entry is updated, not duplicated.
+- **Remove** deletes the saved session from this PC. It does not sign the
+  account out. Do that in Roblox settings.
+- The session goes to the client through a pipe in Linux memory. It is not put
+  in a command line, an environment variable, a Linux file or the setup log.
+- Sign-in uses Microsoft Edge WebView2 in private mode, which current Windows
+  includes. The window title shows the page address.
 
 ## What setup changes
 
@@ -50,6 +69,7 @@ Check it against `wsl --list --verbose` in PowerShell. Only if you intend
 to delete that distribution and all of its data, run
 `wsl --unregister YOUR_TONIC_DISTRO_NAME` using that exact name.
 Remove the EasyAFK shortcut and the Tonic folder in LocalAppData.
+Deleting that folder also deletes your saved accounts.
 This leaves WSL and other distributions installed.
 
 ## Build
@@ -57,4 +77,4 @@ This leaves WSL and other distributions installed.
 From the repository root, with the .NET SDK and NuGet access, run
 `dotnet build windows/EasyAFKSetup.csproj -c Release`. The standalone
 executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts
-are embedded. The executable uses the Windows .NET Framework runtime.
+and the WebView2 libraries are embedded. The executable uses the Windows .NET Framework runtime.
