@@ -43,7 +43,7 @@ MAX_TEXT = 2000  # Bytes of UTF-8 in one message.
 FRAME_STREAMS = 2
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript")}
+          "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript")}
 
 
 def docker(*args, timeout=10):

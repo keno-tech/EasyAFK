@@ -1,5 +1,6 @@
 """Test synced controls: one input sent to several clients. No Docker needed."""
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -192,6 +193,14 @@ class SyncTests(unittest.TestCase):
         plain = server.Frame.read(image)
         self.assertEqual((bytes(plain), plain.text_box), (image, None))
         self.assertIsNone(server.Frame.read(b'{"error": "x"}'))
+
+    def test_every_file_the_page_asks_for_is_served(self):
+        page = (server.HERE / "index.html").read_text()
+        asked = re.findall(r'<(?:script|link)[^>]* (?:src|href)="([^":,]+)"', page)
+        self.assertIn("split.js", asked)
+        for name in asked:
+            self.assertEqual(server.STATIC["/" + name][0], name)
+            self.assertTrue((server.HERE / name).is_file(), name)
 
     def test_single_client_still_works(self):
         self.assertEqual(self.fleet.handle(dict(MOVE, x=1, id=LEAD)), {"ok": True})

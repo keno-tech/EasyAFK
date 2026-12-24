@@ -193,6 +193,20 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   only stay together if they start in the same spot with the same camera.
   The client in the main view runs at 60 FPS. The others run at 15 in groups
   of up to four, 8 in groups of up to eight and 5 beyond that.
+- **Side by side** shows as many clients as you want and controls each one on its
+  own. Drag running accounts from the list onto the screens, click them, or use
+  **Add all running**. Click
+  a screen to control only that client. The others keep running. A click on
+  another screen moves the mouse and keyboard there at once and lets go of held
+  keys first. Alt (Option) and 1 to 9 does the same from the keyboard. Drag a title bar to swap
+  two screens, or an account onto a used screen to replace it. Esc releases control
+  and leaves the screens running. Drag the corner or right edge of a screen to resize it.
+  Smaller screens pack beside larger ones. **Size** changes all of them, **Fit** makes
+  them equal again and double-clicking a corner resets one. The browser remembers the
+  accounts and sizes by label. Two screens run at up to 60 FPS. With more, the one you
+  control does and the others run at 15 for up to four, 8 for up to eight and 5 beyond
+  that. Every client on a screen uses its full memory, about 800 MiB, until it returns to Saver.
+  Leaving the view, hiding the tab or removing a screen returns its client to Saver.
 - Manual previews request up to 60 JPEG frames per second, bounded by the
   target and capture time. Input uses a separate connection. The backing
   surface remains allocated for live switching.

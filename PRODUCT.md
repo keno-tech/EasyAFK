@@ -20,4 +20,4 @@ The local Python server serves HTML, CSS and JavaScript on loopback. The browser
 
 ## Interaction
 
-Let one person steer every running client at once, always showing which ones are following. Support keyboard game selection, long account lists, narrow windows, and reduced motion. Keep manual launch instructions accessible for users without the macOS integration. Preserve the Windows launcher's dashboard title check.
+Let one person steer every running client at once, always showing which ones are following. Let them also keep a few clients side by side and steer each one separately, always showing which one has the mouse and keyboard. Support keyboard game selection, long account lists, narrow windows, and reduced motion. Keep manual launch instructions accessible for users without the macOS integration. Preserve the Windows launcher's dashboard title check.

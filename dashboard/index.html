@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
+  <script src="split.js" defer></script>
 </head>
 <body data-view="overview">
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -15,6 +16,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="i-night" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/><path d="M17 2v6m-3-3h6"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M19 4h2v4h-2zM19 10h2v4h-2zM19 16h2v4h-2z"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><rect x="2.500" y="5" width="8.500" height="14" rx="1.500"/><rect x="13" y="5" width="8.500" height="14" rx="1.500"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/></symbol>
     <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-12 14M5 21c1-5 4-8 9-10"/></symbol>
     <symbol id="i-pointer" viewBox="0 0 24 24"><path d="m5 3 14 8-6.5 1.8L9.5 19z"/></symbol>
@@ -51,6 +53,7 @@
     <div class="actions">
       <div class="segmented" role="group" aria-label="Layout">
         <button type="button" data-view-button="focus" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>Focus</button>
+        <button type="button" id="open-split" data-view-button="split" aria-pressed="false" disabled hidden><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg>Side by side</button>
         <button type="button" data-view-button="overview" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>Overview</button>
       </div>
       <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 1 FPS for every client"><svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>Save power on all</button>
@@ -155,6 +158,42 @@
           </section>
         </div>
       </div>
+    </section>
+
+    <section id="split" class="split" aria-labelledby="split-title" hidden>
+      <div class="split-head">
+        <div><h2 id="split-title">Side by side</h2>
+          <p class="muted">Click a screen to control only that account. Alt (Option) + 1 to 9 jumps between screens. Drag a corner to resize.</p></div>
+        <div class="split-tools">
+          <label class="pane-size">Size <input type="range" id="pane-size" min="4" max="24" step="1" title="Size of all screens"></label>
+          <button type="button" id="fit-panes" class="button" title="Make every screen the same size and fit the window">Fit</button>
+          <button type="button" id="toggle-list" class="button">Hide list</button>
+          <button type="button" id="clear-panes" class="button" hidden>Clear</button>
+          <button type="button" id="add-all" class="button" hidden><span id="add-all-label"></span></button>
+          <button type="button" id="add-pane" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add screen</button>
+        </div>
+      </div>
+      <div id="panes" class="panes"></div>
+      <template id="pane-template">
+        <section class="pane">
+          <div class="pane-head" data-part="head">
+            <span class="pane-number" data-part="number" aria-hidden="true"></span>
+            <span class="art" data-part="art"></span>
+            <h3 data-part="name"></h3>
+            <span class="state" data-part="state"></span>
+            <button type="button" class="button icon-only quiet" data-part="clear"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+          <div class="stage" tabindex="0" role="application" data-part="stage">
+            <canvas role="img" data-part="image" hidden></canvas>
+            <div class="game-text" aria-hidden="true" data-part="text" hidden><span></span><i></i><span></span></div>
+            <div class="stage-empty" data-part="empty"><strong data-part="title"></strong><span data-part="hint"></span></div>
+            <div class="cursor" data-part="cursor" hidden><span></span></div>
+          </div>
+          <div class="pane-foot"><p class="input-status" data-part="input"></p><p class="muted" data-part="rate"></p>
+            <span class="pane-grip" data-part="grip" role="slider" tabindex="0" aria-valuemin="4" aria-valuemax="24" title="Drag to resize. Double-click to reset."></span></div>
+          <div class="pane-edge" data-part="edge" aria-hidden="true"></div>
+        </section>
+      </template>
     </section>
 
     <section class="fleet" aria-labelledby="fleet-title">

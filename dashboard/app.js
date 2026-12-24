@@ -38,6 +38,11 @@ const MAX_TEXT = 500; // Characters in one message.
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
+// A surface is a picture that takes the mouse and keyboard. Focus has one and Side by side has several. One is steered at a time.
+const focusSurface = { node: stage, cursor: $('cursor') };
+let surface = focusSurface;
+// Side by side. split.js fills this in. Without it the other views still work.
+const split = { update() {}, makeDraggable() {} };
 const tileViews = new Map();   // id -> tile elements
 const frames = new Map();      // id -> { src, at }
 const frameErrors = new Map(); // id -> { message, at }
@@ -57,7 +62,8 @@ const state = {
   canSignIn: false, // The Mac and Windows apps can save Roblox accounts.
   accountsProblem: null,
   accounts: [],     // saved Roblox accounts: { id, name, expired }, never sessions
-  view: 'overview',
+  view: 'overview', // or 'focus', or 'split' for Side by side, which is in split.js
+  panes: [null, null], // client id on each screen of Side by side
   filter: 'all',
   sort: 'name',
   picked: new Set(), // saved labels ticked for a bulk game change
@@ -103,8 +109,10 @@ const errorText = (error) => (error.name === 'TimeoutError' ? 'The request timed
 const findClient = (id) => state.clients.find((client) => client.id === id) || null;
 const selected = () => findClient(state.selectedId);
 const isRendering = (client) => client.mode === 'cpu-render';
+/** Side by side keeps every client on its screens rendering, also the ones that are not steered. */
+const onPane = (id) => state.view === 'split' && !document.hidden && state.panes.includes(id);
 const matches = (client, preset) => client.mode === preset.mode && client.fps === preset.fps;
-const inputLive = () => Boolean(state.control) && document.activeElement === stage
+const inputLive = () => Boolean(state.control) && document.activeElement === surface.node
   && document.hasFocus() && !document.hidden;
 
 function setText(node, text) {
@@ -320,6 +328,7 @@ function acceptClients(clients) {
   if (state.control && state.sync) { // A client that arrives now waits to be ticked.
     for (const client of clients) if (!known.has(client.id)) state.syncOff.add(client.id);
   }
+  split.update();
   // Focus needs a client. Later arrivals never pull the user out of the roster.
   if (!clients.length) state.view = 'overview';
   else if (firstLoad) state.view = 'focus';
@@ -449,6 +458,7 @@ async function takeControl(settings) {
   const wanted = state.sync ? ready.filter((item) => findClient(item) && !state.syncOff.has(item)) : [];
   rest(ready.filter((item) => !wanted.includes(item)));
   state.draftDirty = false;
+  surface = focusSurface;
   state.control = { id, ids: [id, ...wanted], since: Date.now(), session };
   state.behind = new Set();
   state.lastInput = '';
@@ -466,7 +476,7 @@ function stopControl({ gone = false, save = true, saveOthers = true } = {}) {
   else releaseInputs();
   state.control = null;
   state.lastInput = '';
-  $('cursor').hidden = true;
+  surface.cursor.hidden = true;
   render();
   rest(ids.filter((item) => (item === id ? save && !gone : saveOthers)));
 }
@@ -507,10 +517,10 @@ async function wakeFollowers(ids, following = []) {
   return wake(ids, settings);
 }
 
-/** Return clients to Saver, except any that are controlled or about to be. */
+/** Return clients to Saver, except any that are controlled, about to be, or on a screen of Side by side. */
 function rest(ids, unsure = false) {
   const resting = ids.filter((id) => findClient(id) && !waking.has(id) && !state.control?.ids.includes(id)
-    && (unsure || isRendering(heading(id))));
+    && (unsure || (!onPane(id) && isRendering(heading(id)))));
   if (resting.length) tuneAll(resting, SAVER);
 }
 
@@ -708,6 +718,7 @@ function noteStartFailure() {
 }
 
 function selectClient(id) {
+  if (state.view === 'split') return split.place(id);
   if (id !== state.selectedId && isSynced(id)) lead(id);
   else if (id !== state.selectedId) {
     stopControl();
@@ -719,9 +730,13 @@ function selectClient(id) {
 }
 
 function setView(view) {
-  if (view === 'focus' && !selected()) return;
-  if (view === 'overview') stopControl();
-  state.view = view;
+  if ((view !== 'overview' && !selected()) || (view === 'split' && state.view === 'split')) return;
+  if (view === 'split') split.open();
+  const leaving = state.view === 'split';
+  state.view = view; // First, so a client taken from Focus to Side by side is not sent to Saver and back.
+  if (leaving) split.rest();
+  if (view !== 'focus' || leaving) stopControl();
+  if (view === 'split') split.wake();
   wakeFocusLoop();
   render();
 }
@@ -751,34 +766,46 @@ async function fetchFrame(id, streams = 1) {
     else framesInFlight.delete(id);
     const client = findClient(id);
     if (client) renderTile(client);
-    if (client && id === state.selectedId) renderStage(client);
+    if (client && state.view === 'split') split.renderClient(client);
+    else if (client && id === state.selectedId) renderStage(client);
     else if (client) renderFollower(client);
   }
 }
 
-/* The picture on the stage is decoded off the main thread, so a fast view never blocks input. */
-let picture = { id: null, asked: 0, shown: 0, times: [] }; // Orders of the newest frame decoded and drawn
-
-async function paintStage(id, frame) {
-  if (picture.id !== id) picture = { id, asked: 0, shown: 0, times: [] };
-  const mine = picture;
-  if (frame.order <= mine.asked) return;
-  mine.asked = frame.order;
-  try {
-    const bitmap = await createImageBitmap(frame.blob);
-    if (mine !== picture || frame.order < mine.shown) return bitmap.close();
-    mine.shown = frame.order;
-    const canvas = $('stage-image');
-    // The drawing itself never changes the canvas's own shape.
-    if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
-    if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
-    canvas.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
-    const now = performance.now();
-    mine.times = [...mine.times.filter((at) => now - at < 1000), now];
-  } catch {
-    // A damaged frame. The next one replaces it.
-  }
+/** Draws frames on a canvas. They are decoded off the main thread, so a fast view never blocks input. */
+function createPainter(canvas) {
+  let picture = { id: null, asked: 0, shown: 0, times: [] }; // Orders of the newest frame decoded and drawn
+  let rate = { at: 0, text: '' };
+  return {
+    async paint(id, frame) {
+      if (picture.id !== id) picture = { id, asked: 0, shown: 0, times: [] };
+      const mine = picture;
+      if (frame.order <= mine.asked) return;
+      mine.asked = frame.order;
+      try {
+        const bitmap = await createImageBitmap(frame.blob);
+        if (mine !== picture || frame.order < mine.shown) return bitmap.close();
+        mine.shown = frame.order;
+        // The drawing itself never changes the canvas's own shape.
+        if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
+        if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
+        canvas.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
+        const now = performance.now();
+        mine.times = [...mine.times.filter((at) => now - at < 1000), now];
+      } catch {
+        // A damaged frame. The next one replaces it.
+      }
+    },
+    /** Frames shown per second. Changes once a second, so it stays readable. */
+    rate() {
+      const now = performance.now();
+      if (now - rate.at >= 1000) rate = { at: now, text: `${picture.times.filter((at) => now - at < 1000).length} FPS on screen` };
+      return rate.text;
+    },
+  };
 }
+
+const stagePainter = createPainter($('stage-image'));
 
 const focusTimers = [];
 let focusRun = 0;
@@ -793,7 +820,8 @@ function wakeFocusLoop() {
 
 async function focusStep(run, stream) {
   const client = selected();
-  if (document.hidden || state.view !== 'focus' || !client || !isRendering(client)) return;
+  const shown = state.view === 'focus' || onPane(state.selectedId);
+  if (document.hidden || !shown || !client || !isRendering(client)) return;
   const steering = () => state.control && !frameErrors.has(client.id);
   // Clients started by an older version send PNG, one at a time.
   const streams = () => (frames.get(client.id)?.blob.type === 'image/jpeg' ? FRAME_STREAMS : 1);
@@ -839,7 +867,7 @@ async function tileStep() {
   const now = Date.now();
   const [next] = state.clients
     .filter((client) => isRendering(client) && visibleTiles.has(client.id)
-      && !(state.view === 'focus' && client.id === state.selectedId) && !isSynced(client.id)
+      && !(state.view === 'focus' && client.id === state.selectedId) && !isSynced(client.id) && !onPane(client.id)
       && now - lastAttempt(client.id) >= TILE_FRAME_MS)
     .sort((a, b) => lastAttempt(a.id) - lastAttempt(b.id));
   if (next) await fetchFrame(next.id);
@@ -861,6 +889,7 @@ function render() {
   const client = selected();
   document.body.dataset.view = state.view;
   $('focus').hidden = state.view !== 'focus' || !client;
+  $('split').hidden = state.view !== 'split';
   $('accounts').hidden = $('popular').hidden = !state.canLaunch;
   setText($('total-clients'), state.loaded ? String(clients.length) : '–');
   setText($('total-rendering'), state.loaded ? String(clients.filter(isRendering).length) : '–');
@@ -869,16 +898,17 @@ function render() {
   $('saver-all').disabled = !clients.length || busy.size > 0;
   for (const button of document.querySelectorAll('[data-view-button]')) {
     button.setAttribute('aria-pressed', String(button.dataset.viewButton === state.view));
-    if (button.dataset.viewButton === 'focus') {
+    if (button.dataset.viewButton !== 'overview') {
       button.disabled = !client;
-      button.title = client ? '' : 'Start a client to use Focus';
+      button.title = client ? '' : 'Start a client to use this view';
     }
   }
   renderTiles();
   renderSync();
   renderRoster();
   if ($('profiles').open) renderLogin();
-  if (client) {
+  if (state.view === 'split') split.render();
+  else if (client) {
     renderStage(client);
     renderPanels(client);
   }
@@ -1153,7 +1183,7 @@ function createTile(id) {
   toggle.append(icon);
   toggle.addEventListener('click', () => {
     const client = findClient(id);
-    if (client) applySettings(id, isRendering(client) ? SAVER : PREVIEW);
+    if (client) applySettings(id, isRendering(client) ? SAVER : onPane(id) ? split.settings(id) : PREVIEW);
   });
   const edit = element('button', 'tile-edit');
   edit.type = 'button';
@@ -1164,6 +1194,7 @@ function createTile(id) {
     if (profile) editProfile(profile.name);
   });
   root.append(main, edit, toggle);
+  split.makeDraggable(root, () => id);
   tileObserver.observe(root);
   return { root, main, image, pattern, note, art, edit, name, status, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
 }
@@ -1236,7 +1267,7 @@ function renderFollower(client) {
 
 function renderSync() {
   const others = state.clients.filter((client) => client.id !== state.selectedId);
-  const show = state.sync && others.length > 0;
+  const show = state.sync && others.length > 0 && state.view !== 'split';
   const possible = state.clients.filter(canSync).length;
   document.body.dataset.synced = String(show);
   $('sync').checked = state.sync;
@@ -1266,7 +1297,7 @@ function renderTile(client) {
   const view = tileViews.get(client.id);
   if (!view) return;
   const rendering = isRendering(client);
-  const isSelected = client.id === state.selectedId && state.view === 'focus';
+  const isSelected = (client.id === state.selectedId && state.view === 'focus') || onPane(client.id);
   const controlled = Boolean(state.control) && state.control.ids.includes(client.id);
   const frame = frames.get(client.id);
   const failure = frameErrors.get(client.id);
@@ -1276,8 +1307,8 @@ function renderTile(client) {
   if (isSelected) view.main.setAttribute('aria-current', 'true');
   else view.main.removeAttribute('aria-current');
 
-  // The controlled client updates often; its thumbnail does not need to.
-  if (frame && frame.at !== view.shownAt && (!controlled || frame.at - view.shownAt >= FOCUS_FRAME_MS)) {
+  // A client that is shown large updates often; its thumbnail does not need to.
+  if (frame && !document.hidden && frame.at !== view.shownAt && (!(controlled || onPane(client.id)) || frame.at - view.shownAt >= FOCUS_FRAME_MS)) {
     view.image.src = frame.src;
     view.shownAt = frame.at;
   }
@@ -1315,8 +1346,7 @@ function renderTile(client) {
 }
 
 /** Roblox leaves the text of the box being typed in to the phone's keyboard, so draw it here. */
-function renderTextBox(box) {
-  const node = $('game-text');
+function renderTextBox(node, box) {
   node.hidden = !box;
   if (!box) return;
   const percent = (value, size) => `${(value / size) * 100}%`;
@@ -1335,28 +1365,19 @@ function renderTextBox(box) {
   node.scrollTop = Math.max(0, caret.offsetTop + caret.offsetHeight - node.clientHeight);
 }
 
-let rate = { at: 0, text: '' };
-
-/** Frames shown per second. Changes once a second, so it stays readable. */
-function liveRate() {
-  const now = performance.now();
-  if (now - rate.at >= 1000) rate = { at: now, text: `${picture.times.filter((at) => now - at < 1000).length} FPS on screen` };
-  return rate.text;
-}
-
 function renderStage(client) {
   const frame = frames.get(client.id);
   const failure = frameErrors.get(client.id);
   const rendering = isRendering(client);
   const image = $('stage-image');
-  if (frame) paintStage(client.id, frame);
+  if (frame) stagePainter.paint(client.id, frame);
   image.hidden = !frame;
   image.setAttribute('aria-label', `Latest frame from ${client.name}`);
   image.dataset.demo = String(Boolean(client.demo));
   image.dataset.stale = String(!rendering);
   $('stage-pattern').hidden = !client.demo || !frame;
   setText($('pattern-name'), client.name);
-  renderTextBox(rendering && state.control ? frame?.blob.textBox : null);
+  renderTextBox($('game-text'), rendering && state.control ? frame?.blob.textBox : null);
 
   $('stage-empty').hidden = Boolean(frame);
   if (!frame && rendering) {
@@ -1371,13 +1392,14 @@ function renderStage(client) {
   let frameStatus = '';
   if (frame && !rendering) frameStatus = `Preview off. Last frame ${formatTime(frame.at)}`;
   else if (frame && failure) frameStatus = `Preview failed: ${failure.message}. Last frame ${formatTime(frame.at)}`;
-  else if (frame && state.control) frameStatus = liveRate();
+  else if (frame && state.control) frameStatus = stagePainter.rate();
   else if (frame) frameStatus = `Frame ${formatTime(frame.at)}`;
   setText($('frame-status'), frameStatus);
   renderInput();
 }
 
 function renderInput() {
+  if (state.view === 'split') return split.renderInput();
   const live = inputLive();
   stage.dataset.control = state.control ? (live ? 'live' : 'paused') : 'off';
   const status = $('input-status');
@@ -1536,7 +1558,7 @@ function cancelMove() {
 function releaseMouse() {
   if (!mouseHeld) return;
   mouseHeld = false;
-  $('cursor').dataset.down = $('synced-list').dataset.down = 'false';
+  surface.cursor.dataset.down = $('synced-list').dataset.down = 'false';
   sendInput(mouseBody('button-up', 1), `Click ${pointer.x}, ${pointer.y}`);
 }
 
@@ -1557,7 +1579,7 @@ function forgetInputs() {
 function releaseOnExit() {
   const { ids } = state.control || { ids: [] };
   // Clients that are still waking up, or waiting to go back to Saver, count too.
-  const resting = [...new Set([...ids, ...waking.keys(), ...[...queued].filter(([, next]) => matches(next.settings, SAVER)).map(([id]) => id)])];
+  const resting = [...new Set([...ids, ...waking.keys(), ...state.panes.filter(onPane), ...[...queued].filter(([, next]) => matches(next.settings, SAVER)).map(([id]) => id)])];
   if (!resting.length) return;
   turn += 1;
   cancelMove();
@@ -1572,13 +1594,13 @@ function releaseOnExit() {
 }
 
 function trackPointer(event) {
-  const rect = stage.getBoundingClientRect();
+  const rect = surface.node.getBoundingClientRect();
   const scale = (offset, size, max) => Math.round(Math.min(1, Math.max(0, offset / size)) * (max - 1));
   pointer = {
     x: scale(event.clientX - rect.left, rect.width, VIEWPORT.width),
     y: scale(event.clientY - rect.top, rect.height, VIEWPORT.height),
   };
-  const cursor = $('cursor');
+  const { cursor } = surface;
   cursor.hidden = false;
   cursor.style.left = `${(pointer.x / VIEWPORT.width) * 100}%`;
   cursor.style.top = `${(pointer.y / VIEWPORT.height) * 100}%`;
@@ -1587,7 +1609,7 @@ function trackPointer(event) {
   $('synced-list').style.setProperty('--pointer-y', cursor.style.top);
   cursor.dataset.flipX = String(pointer.x > VIEWPORT.width * 0.8);
   cursor.dataset.flipY = String(pointer.y > VIEWPORT.height * 0.85);
-  setText($('cursor-text'), `${pointer.x}, ${pointer.y}`);
+  setText(cursor.firstElementChild, `${pointer.x}, ${pointer.y}`);
 }
 
 function queueMove() {
@@ -1603,65 +1625,77 @@ function queueMove() {
   }, wait);
 }
 
-stage.addEventListener('pointerdown', (event) => {
-  if (!state.control || event.button !== 0) return;
-  event.preventDefault();
-  if (!inputLive()) { // The click that resumes input is not forwarded.
-    stage.focus({ preventScroll: true });
-    return;
-  }
-  if (mouseHeld) return;
-  stage.setPointerCapture(event.pointerId);
-  trackPointer(event);
-  cancelMove();
-  mouseHeld = true;
-  $('cursor').dataset.down = $('synced-list').dataset.down = 'true';
-  sendInput(mouseBody('button-down', 1), `Press ${pointer.x}, ${pointer.y}`);
-});
-stage.addEventListener('pointermove', (event) => {
-  if (!inputLive()) return;
-  trackPointer(event);
-  queueMove();
-});
-stage.addEventListener('pointerup', (event) => {
-  if (event.button !== 0 || !mouseHeld) return;
-  trackPointer(event);
-  cancelMove();
-  releaseMouse();
-});
-stage.addEventListener('pointercancel', releaseMouse);
-stage.addEventListener('lostpointercapture', releaseMouse);
-stage.addEventListener('pointerleave', () => {
-  if (mouseHeld) return;
-  $('cursor').hidden = true;
-  $('synced-list').dataset.pointer = 'false';
-});
-stage.addEventListener('contextmenu', (event) => { if (state.control) event.preventDefault(); });
-stage.addEventListener('wheel', (event) => {
-  if (!inputLive()) return;
-  event.preventDefault();
-  trackPointer(event);
-  wheelTotal += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
-  if (Math.abs(wheelTotal) < WHEEL_STEP) return;
-  const direction = wheelTotal > 0 ? -1 : 1; // Positive wheel means scroll up.
-  wheelTotal = 0;
-  sendInput(mouseBody('wheel', 0, direction), `Wheel ${direction > 0 ? 'up' : 'down'}`);
-}, { passive: false });
+/** Send the mouse and keyboard on a surface to the game. claim() takes control of a surface that is not steered yet. */
+function bindSurface(target, claim = () => false) {
+  const { node, cursor } = target;
+  const steered = () => surface === target && Boolean(state.control);
+  const live = () => surface === target && inputLive();
+  node.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const wasLive = inputLive(); // On any surface: going straight from one screen to the next loses no click.
+    if (!steered() && !claim()) return;
+    event.preventDefault();
+    if (!wasLive) { // The click that resumes input is not forwarded.
+      node.focus({ preventScroll: true });
+      return;
+    }
+    if (mouseHeld) return;
+    node.setPointerCapture(event.pointerId);
+    trackPointer(event);
+    cancelMove();
+    mouseHeld = true;
+    cursor.dataset.down = $('synced-list').dataset.down = 'true';
+    sendInput(mouseBody('button-down', 1), `Press ${pointer.x}, ${pointer.y}`);
+  });
+  node.addEventListener('pointermove', (event) => {
+    if (!live()) return;
+    trackPointer(event);
+    queueMove();
+  });
+  node.addEventListener('pointerup', (event) => {
+    if (event.button !== 0 || !mouseHeld || surface !== target) return;
+    trackPointer(event);
+    cancelMove();
+    releaseMouse();
+  });
+  const letGo = () => { if (surface === target) releaseMouse(); };
+  node.addEventListener('pointercancel', letGo);
+  node.addEventListener('lostpointercapture', letGo);
+  node.addEventListener('pointerleave', () => {
+    if (mouseHeld) return;
+    cursor.hidden = true;
+    $('synced-list').dataset.pointer = 'false';
+  });
+  node.addEventListener('contextmenu', (event) => { if (steered()) event.preventDefault(); });
+  node.addEventListener('wheel', (event) => {
+    if (!live()) return;
+    event.preventDefault();
+    trackPointer(event);
+    wheelTotal += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+    if (Math.abs(wheelTotal) < WHEEL_STEP) return;
+    const direction = wheelTotal > 0 ? -1 : 1; // Positive wheel means scroll up.
+    wheelTotal = 0;
+    sendInput(mouseBody('wheel', 0, direction), `Wheel ${direction > 0 ? 'up' : 'down'}`);
+  }, { passive: false });
+  node.addEventListener('keydown', (event) => {
+    if (!live()) return;
+    if (event.code === 'Escape') return stopControl();
+    if (!Object.hasOwn(KEYS, event.code) || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    noteModifiers(event);
+    if (!event.repeat) pressKey(event.code);
+    else if (event.code === 'Backspace' && heldKeys.has(event.code)) sendInput(keyBody(event.code, true)); // Holding it clears a text box.
+  });
+  node.addEventListener('paste', (event) => {
+    if (!live()) return;
+    event.preventDefault();
+    sendText(event.clipboardData.getData('text/plain'), false);
+  });
+  node.addEventListener('focus', renderInput);
+  node.addEventListener('blur', () => { releaseInputs(); renderInput(); });
+}
 
-stage.addEventListener('keydown', (event) => {
-  if (!inputLive()) return;
-  if (event.code === 'Escape') return stopControl();
-  if (!Object.hasOwn(KEYS, event.code) || event.ctrlKey || event.metaKey || event.altKey) return;
-  event.preventDefault();
-  noteModifiers(event);
-  if (!event.repeat) pressKey(event.code);
-  else if (event.code === 'Backspace') sendInput(keyBody(event.code, true)); // Holding it clears a text box.
-});
-stage.addEventListener('paste', (event) => {
-  if (!inputLive()) return;
-  event.preventDefault();
-  sendText(event.clipboardData.getData('text/plain'), false);
-});
+bindSurface(focusSurface);
 $('type-form').addEventListener('submit', (event) => {
   event.preventDefault();
   sendText($('type-text').value, true);
@@ -1673,8 +1707,6 @@ window.addEventListener('keyup', (event) => {
   // macOS drops keyup for letters held together with Command.
   if (event.key === 'Meta') for (const key of [...heldKeys]) releaseKey(key);
 });
-stage.addEventListener('focus', renderInput);
-stage.addEventListener('blur', () => { releaseInputs(); renderInput(); });
 window.addEventListener('blur', () => { releaseInputs(); renderInput(); });
 window.addEventListener('focus', renderInput);
 window.addEventListener('pagehide', releaseOnExit);
@@ -1772,10 +1804,12 @@ for (const button of document.querySelectorAll('[data-copy]')) button.addEventLi
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    if (state.view === 'split') split.rest();
     stopControl();
     renderInput();
     return;
   }
+  if (state.view === 'split') split.wake();
   wakeSyncLoop();
   refreshList();
   wakeFocusLoop();
