@@ -1,0 +1,30 @@
+name: windows
+
+on:
+  push:
+    paths: ["windows/**", "dashboard/**", "scripts/update-tests/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the updater on .NET Framework
+        run: dotnet run --project scripts/update-tests
+      - name: Build
+        run: dotnet build windows/EasyAFKSetup.csproj -c Release -nologo
+      - name: Open the app
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content windows/EasyAFKSetup.csproj)).Project.PropertyGroup.Version
+          $app = Start-Process windows/bin/Release/net48/EasyAFKSetup.exe -PassThru
+          foreach ($i in 1..30) { Start-Sleep 1; $app.Refresh(); if ($app.HasExited -or $app.MainWindowTitle) { break } }
+          $title = $app.MainWindowTitle
+          Write-Host "Window: $title"
+          if (-not $app.HasExited) { Stop-Process $app }
+          if ($title -ne "EasyAFK for Windows $version") { exit 1 }

@@ -54,10 +54,18 @@ Stop if Roblox declines the session. See the main README for account risks.
 - The bootstrapper fetches the public Tonic revision pinned in setup.sh
   and its Git submodules. Installing the app requires no Roblox account.
   The first live launch downloads and verifies the game package separately.
-- The launcher uses a fixed version. Reopening the shortcut starts the
-  existing installation. It does not pull arbitrary changes from main.
-- To update, close EasyAFK and run the newer installer. It updates the Linux side
-  too, which can take several minutes. Saved accounts are kept.
+- From version 1.4.0 the launcher **updates itself**. Each time it opens, it asks
+  GitHub for the newest release, installs it and carries on. It never updates while
+  it is open, because that would close your clients. It says so in its window if a
+  new version is out, and you get it the next time you open it. Saved accounts are kept.
+- An update is installed only if it is signed with the maintainer's update key, which
+  is not on GitHub. It never goes back to an older version. The check sends
+  nothing about you or your accounts, only a normal web request to GitHub.
+- To turn updates off, create an empty file named `no-updates.txt` in
+  `%LOCALAPPDATA%\Tonic`. You can then update by hand: close EasyAFK and run
+  the newer installer.
+- Some updates change the Linux side too, which can take several minutes. The launcher
+  uses the fixed Tonic revision in setup.sh and does not pull arbitrary changes from main.
 - Idle clients are parked once in the game. On every start the launcher creates
   encrypted swap in its own distribution, up to 24 GiB, and leaves at least 15 GiB
   of the drive free. It also turns off WSL's own unencrypted swap, for all your WSL
@@ -97,3 +105,20 @@ From the repository root, with the .NET SDK and NuGet access, run
 executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts,
 the dashboard and the WebView2 libraries are embedded. The executable uses the Windows .NET Framework runtime.
 On Linux, `python3 -B scripts/test-windows.py` tests the Linux side with a fake launcher.
+`dotnet run --project scripts/update-tests` tests the updater.
+
+## Release
+
+1. Raise `<Version>` in `EasyAFKSetup.csproj`. If anything outside `dashboard/` and
+   `windows/` changed that clients need, also set `revision` in `setup.sh` to that commit
+   and add the old one to `previous`.
+2. Commit and push to main. Wait for the **windows** test on GitHub to pass.
+3. Run `scripts/release-windows NOTES.md --publish`. It tests, builds, signs and publishes,
+   then downloads the release the way an installed copy does.
+
+It needs the private update key, by default `~/.config/easyafk-release/update-key.pem`. Keep a
+backup. Without it, installed copies cannot be updated and everyone has to install by hand once.
+Anyone who has it can run code on every user's PC. Never commit it.
+
+Installed copies read the release that GitHub marks as latest. If you ever publish something
+other than a Windows version there, add `--latest=false`, or updates stop.

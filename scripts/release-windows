@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Build, sign and publish the Windows app. Installed copies update themselves the next time they open.
+# Usage: scripts/release-windows NOTES.md [--publish]
+# The version comes from windows/EasyAFKSetup.csproj. Without --publish it stops before uploading.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+repo=keno-tech/EasyAFK
+key=${EASYAFK_UPDATE_KEY:-$HOME/.config/easyafk-release/update-key.pem}
+notes=${1:?Usage: scripts/release-windows NOTES.md [--publish]}
+version=$(sed -n 's:.*<Version>\([0-9]*\.[0-9]*\.[0-9]*\)</Version>.*:\1:p' windows/EasyAFKSetup.csproj)
+tag="v$version-windows.1"
+out="windows/bin/release-$version"
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+[[ -n $version ]] || fail "No version in windows/EasyAFKSetup.csproj."
+[[ -f $notes ]] || fail "No release notes at $notes."
+[[ -f $key ]] || fail "The update key is missing: $key. Without it installed copies refuse the update."
+modulus=$(openssl rsa -in "$key" -noout -modulus | cut -d= -f2 | xxd -r -p | base64 | tr -d '\n')
+grep -qF "$modulus" windows/Updater.cs || fail "The update key does not match the one in windows/Updater.cs."
+git diff --quiet HEAD --ignore-submodules=all || fail "Commit your changes first."
+# The build takes in every file in these folders, also ones that were never committed.
+extra=$(git ls-files --others --exclude-standard -- windows ':(glob)dashboard/*' scripts/host-swap scripts/update-tests)
+[[ -z $extra ]] || fail "Commit or remove these first: $extra"
+
+rm -rf "$out"
+mkdir -p "$out"
+dotnet run --project scripts/update-tests
+dotnet build windows/EasyAFKSetup.csproj -c Release -nologo -v q
+cp windows/bin/Release/net48/EasyAFKSetup.exe "$out/"
+cp windows/README.md "$out/Setup.txt"
+hash=$(shasum -a 256 "$out/EasyAFKSetup.exe" | cut -d' ' -f1)
+signature=$(printf 'EasyAFK for Windows %s %s' "$version" "$hash" | openssl dgst -sha256 -sign "$key" | base64 | tr -d '\n')
+printf '%s %s %s\n' "$version" "$hash" "$signature" >"$out/update.txt"
+(
+    cd "$out"
+    shasum -a 256 EasyAFKSetup.exe >SHA256SUMS.txt
+    zip -q EasyAFK-Windows.zip EasyAFKSetup.exe Setup.txt SHA256SUMS.txt
+    shasum -a 256 EasyAFKSetup.exe EasyAFK-Windows.zip >SHA256SUMS.txt
+)
+echo "Built and signed $version in $out"
+[[ ${2:-} == --publish ]] || { echo "Nothing was uploaded. Add --publish to release it."; exit 0; }
+
+git fetch -q origin main
+git merge-base --is-ancestor HEAD origin/main || fail "Push this commit to main first."
+passed=$(gh run list -R "$repo" --workflow windows.yml --commit "$(git rev-parse HEAD)" --status success --json databaseId -q length)
+[[ $passed -gt 0 ]] || fail "The Windows test has not passed for this commit. See: gh run list -R $repo --workflow windows.yml"
+if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then fail "$tag already exists. Raise the version."; fi
+# Everything is uploaded to a draft, so nobody ever sees half a release.
+gh release create "$tag" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "EasyAFK for Windows $version" --notes-file "$notes" \
+    "$out/EasyAFKSetup.exe" "$out/EasyAFK-Windows.zip" "$out/SHA256SUMS.txt" "$out/update.txt"
+gh release edit "$tag" -R "$repo" --draft=false --latest
+for _ in 1 2 3 4 5 6; do
+    if dotnet run --project scripts/update-tests -- live "$version"; then exit 0; fi
+    sleep 5 # GitHub can take a moment to point at the new release.
+done
+fail "The release is public, but installed copies cannot read it. Check $tag on GitHub."

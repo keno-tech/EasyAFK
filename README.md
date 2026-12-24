@@ -9,7 +9,7 @@ multi-process test. The Android game engine is proprietary and is not bundled.
 
 [Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.3.0-windows.1/EasyAFKSetup.exe)
 or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.3.0-windows.1).
-This preview is unsigned.
+This preview is unsigned. From version 1.4.0 it [updates itself](windows/README.md#what-setup-changes) when it opens.
 
 [Windows setup and build instructions](windows/README.md) cover the
 single-file installer. It creates a dedicated WSL 2 distribution, builds

@@ -34,28 +34,50 @@ internal sealed class Launcher : Form
     readonly ProgressBar progress = new ProgressBar();
     readonly AccountsPanel accounts;
     readonly AccountRequests requests;
+    static readonly Updater updater = new Updater(Root, Exe, Assembly.GetExecutingAssembly().GetName().Version);
+    readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 6 * 60 * 60 * 1000 };
+    bool updateChecked;
     int accountsHeight, infoHeight;
     Process server;
     string distro;
     bool busy, ready, closing, swap;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         EmbeddedBrowser.Register();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using (var mutex = new Mutex(true, @"Local\TonicDashboardSetup", out bool first))
+        bool updated = args.Contains(Updater.Updated);
+        using (var mutex = new Mutex(false, @"Local\TonicDashboardSetup"))
         {
+            bool first;
+            // After an update, the previous version needs a moment to close.
+            try { first = mutex.WaitOne(updated ? 30000 : 0); }
+            catch (AbandonedMutexException) { first = true; }
             if (!first) { MessageBox.Show("EasyAFK is already open. Switch to its window, or open " + Url + " in your browser.", "EasyAFK"); return; }
-            try { Directory.CreateDirectory(Root); Application.Run(new Launcher()); }
-            catch (Exception e) { MessageBox.Show(e.Message, "EasyAFK setup"); }
+            try { Directory.CreateDirectory(Root); Application.Run(new Launcher(updated)); }
+            catch (Exception e) { if (!Rescue()) MessageBox.Show(e.Message, "EasyAFK setup"); }
         }
     }
 
-    Launcher()
+    /// <summary>This version cannot open. A newer one may fix that, and nothing else would ever fetch it.</summary>
+    static bool Rescue()
     {
-        Text = "EasyAFK for Windows";
+        try {
+            return Task.Run(async () => {
+                var release = await updater.Find();
+                if (release != null) await updater.Switch(release);
+                return release != null;
+            }).GetAwaiter().GetResult();
+        }
+        catch (Exception) { return false; } // The user sees the first error, which matters more.
+    }
+
+    Launcher(bool updated)
+    {
+        updateChecked = updated; // Never twice in a row, whatever the release says.
+        Text = "EasyAFK for Windows " + Updater.Short(Assembly.GetExecutingAssembly().GetName().Version);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -87,6 +109,7 @@ internal sealed class Launcher : Form
             if (File.Exists(Log)) Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + Log + "\"");
         };
         log.Enabled = File.Exists(Log);
+        updateTimer.Tick += async (s, e) => await AnnounceUpdate();
         Shown += (s, e) => {
             if (store.SetAside != null)
                 MessageBox.Show(this, "Windows could not decrypt your saved accounts, so the list is empty. This happens if the file came from another PC or Windows user.\n\nThe old file was kept at " + store.SetAside, Text);
@@ -170,7 +193,7 @@ internal sealed class Launcher : Form
 
     void Shortcut()
     {
-        if (!String.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase))
+        if (!String.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase) && !updater.InstalledIsNewer())
             File.Copy(Application.ExecutablePath, Exe, true);
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
@@ -368,9 +391,42 @@ import os; os.chmod(""easyafk-accounts"", 0o755)'
         return true;
     }
 
+    /// <summary>Move to the newest version before anything starts. Returns true if it is taking over.</summary>
+    async Task<bool> UpdateSelf()
+    {
+        if (updateChecked) return false;
+        updateChecked = true;
+        try {
+            updater.Clean();
+            Report("Checking for a new version…", 1);
+            var release = await updater.Find();
+            if (release == null) return false;
+            Report("Updating to EasyAFK " + release.Version + "…", 2);
+            Record(DateTime.Now + " Updating to " + release.Version);
+            await updater.Switch(release);
+            return true;
+        }
+        catch (Exception e) { // Offline, for example. This version still works.
+            Record("Update skipped: " + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>Tell people who leave EasyAFK open. Updating closes their clients, so they choose when.</summary>
+    async Task AnnounceUpdate()
+    {
+        if (busy || !ready) return;
+        try {
+            var release = await updater.Find();
+            if (release != null && ready) info.Text = "EasyAFK " + release.Version + " is ready. To get it, close and open EasyAFK.";
+        }
+        catch (Exception e) { Record("Update check failed: " + e.Message); }
+    }
+
     async Task Install()
     {
         busy = true; action.Enabled = false; log.Enabled = true;
+        if (await UpdateSelf()) { busy = false; closing = true; Close(); return; }
         title.Text = File.Exists(Ready) ? "Opening EasyAFK" : "Setting up EasyAFK";
         info.Text = "The first setup downloads Ubuntu, Docker and EasyAFK. Keep this window open while setup runs. You can check progress in the log.";
         try {
@@ -388,6 +444,7 @@ import os; os.chmod(""easyafk-accounts"", 0o755)'
             Report(swap ? "Saved accounts are encrypted for your Windows user."
                 : "Encrypted swap is off, so each account uses more memory. See the setup log.", 100);
             action.Text = "Open dashboard";
+            updateTimer.Start();
             try { Open(Url); } catch { Report("Open " + Url + " in your browser.", 100); }
         }
         catch (Exception ex) {
