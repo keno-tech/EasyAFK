@@ -28,3 +28,48 @@ jobs:
           Write-Host "Window: $title"
           if (-not $app.HasExited) { Stop-Process $app }
           if ($title -ne "EasyAFK for Windows $version") { exit 1 }
+
+  update:
+    # The whole way: an installed copy finds a newer version, installs it, restarts into it and closes.
+    # It uses a throwaway key and a local server, which are swapped in only here.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build an old and a new version
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/test.pem"
+          modulus=$(openssl rsa -in "$RUNNER_TEMP/test.pem" -noout -modulus | cut -d= -f2 | tr -d '\r\n' | xxd -r -p | base64 -w0)
+          sed -i "s|const string Modulus = \".*\"|const string Modulus = \"$modulus\"|; s|const string Releases = \".*\"|const string Releases = \"http://127.0.0.1:18080/\"|" windows/Updater.cs
+          build() { dotnet build windows/EasyAFKSetup.csproj -c Release -nologo -v q -p:Version="$1"; }
+          installed="$(cygpath "$LOCALAPPDATA")/Tonic"
+          site="$RUNNER_TEMP/site"
+          mkdir -p "$installed" "$site/latest/download" "$site/download/v9.0.0-windows.1"
+          build 1.4.0
+          cp windows/bin/Release/net48/EasyAFKSetup.exe "$installed/"
+          build 9.0.0
+          cp windows/bin/Release/net48/EasyAFKSetup.exe "$site/download/v9.0.0-windows.1/"
+          hash=$(sha256sum "$site/download/v9.0.0-windows.1/EasyAFKSetup.exe" | tr -d '\\' | cut -d' ' -f1)
+          signature=$(printf 'EasyAFK for Windows 9.0.0 %s' "$hash" | openssl dgst -sha256 -sign "$RUNNER_TEMP/test.pem" | base64 -w0)
+          printf '9.0.0 %s %s\n' "$hash" "$signature" > "$site/latest/download/update.txt"
+      - name: Open the old version and wait for the new one
+        shell: pwsh
+        run: |
+          $server = Start-Process python -ArgumentList "-m http.server 18080 --bind 127.0.0.1 --directory $env:RUNNER_TEMP/site" -PassThru
+          Start-Sleep 2
+          $old = Start-Process "$env:LOCALAPPDATA/Tonic/EasyAFKSetup.exe" -PassThru
+          $new = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 1
+            $new = Get-Process EasyAFKSetup -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq "EasyAFK for Windows 9.0.0"
+            if ($new) { break }
+          }
+          $closed = $old.HasExited
+          $running = @(Get-Process EasyAFKSetup -ErrorAction SilentlyContinue).Count
+          Get-Process EasyAFKSetup -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process $server
+          Get-Content "$env:LOCALAPPDATA/Tonic/setup.log" -TotalCount 5
+          Write-Host "New version open: $([bool]$new). Old one closed: $closed. Running: $running."
+          if (-not $new -or -not $closed -or $running -ne 1) { exit 1 }
