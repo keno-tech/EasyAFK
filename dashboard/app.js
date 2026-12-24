@@ -489,7 +489,7 @@ const syncTargets = () => (state.sync ? state.clients
   .filter((client) => client.id !== state.selectedId && canSync(client) && !state.syncOff.has(client.id))
   .map((client) => client.id) : []);
 
-/** Only the client on screen runs at full speed. Without a graphics card, 15 FPS already costs about one core. */
+/** Only the client on screen runs at full speed. Without a graphics card, drawing at 15 FPS takes several processor cores. */
 function followSettings(count) {
   if (count <= 4) return FOLLOW;
   return { mode: 'cpu-render', fps: count <= 8 ? 8 : 5 };
@@ -753,23 +753,31 @@ async function fetchFrame(id, streams = 1) {
   try {
     const data = await api({ op: 'frame', id });
     if (!(data instanceof Blob) || !data.size) throw new Error('No frame returned');
-    if (!findClient(id)) return;
-    if (order < frames.get(id)?.order) return; // A newer one overtook it.
-    if (frames.has(id)) URL.revokeObjectURL(frames.get(id).src);
-    frames.set(id, { src: URL.createObjectURL(data), blob: data, order, at: Date.now() });
-    frameErrors.delete(id);
+    keepFrame(id, data, order);
   } catch (error) {
     frameErrors.set(id, { message: errorText(error), at: Date.now() });
   } finally {
     const left = framesInFlight.get(id) - 1;
     if (left) framesInFlight.set(id, left);
     else framesInFlight.delete(id);
-    const client = findClient(id);
-    if (client) renderTile(client);
-    if (client && state.view === 'split') split.renderClient(client);
-    else if (client && id === state.selectedId) renderStage(client);
-    else if (client) renderFollower(client);
+    drawFrame(id);
   }
+}
+
+function keepFrame(id, blob, order) {
+  if (!findClient(id) || order < frames.get(id)?.order) return; // A newer one overtook it.
+  if (frames.has(id)) URL.revokeObjectURL(frames.get(id).src);
+  frames.set(id, { src: URL.createObjectURL(blob), blob, order, at: Date.now() });
+  frameErrors.delete(id);
+}
+
+function drawFrame(id) {
+  const client = findClient(id);
+  if (!client) return;
+  renderTile(client);
+  if (state.view === 'split') split.renderClient(client);
+  else if (id === state.selectedId) renderStage(client);
+  else renderFollower(client);
 }
 
 /** Draws frames on a canvas. They are decoded off the main thread, so a fast view never blocks input. */

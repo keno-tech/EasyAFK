@@ -306,11 +306,20 @@ class WorkerTests(unittest.TestCase):
     def test_a_client_in_use_is_never_shrunk(self):
         for mode, state, expected in (("minimal", "in_game", 1), ("cpu-render", "in_game", 0), ("minimal", "idle", 0)):
             worker = self.worker(mode=mode, state=state, swap_free_kib=8 << 20)
-            with patch.object(server.budget, "park") as park:
+            with patch.object(server.budget, "park") as park, patch.object(server.budget, "restore"):
                 worker.repark()
                 if worker.parking:
                     worker.parking.join(5)
             self.assertEqual(park.call_count, expected, (mode, state))
+
+    def test_a_client_in_use_gets_its_priority_back_after_a_rejoin(self):
+        for fps, shares in ((60, server.budget.STEERED), (15, server.budget.BACKGROUND)):
+            worker = self.worker(mode="cpu-render", fps=fps, state="in_game")
+            with patch.object(server.budget, "restore") as restore, patch.object(worker, "call", return_value={"ok": True}):
+                worker.join(PLACE)
+                worker.repark()
+            # Joining needs its processor time on time, whoever is watching.
+            self.assertEqual([c.args[1] for c in restore.call_args_list], [server.budget.NORMAL, shares])
 
     def test_a_new_squeeze_stops_the_older_one(self):
         worker = self.worker(mode="minimal", state="in_game")

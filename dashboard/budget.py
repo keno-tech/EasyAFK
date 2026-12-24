@@ -14,6 +14,12 @@ PERIOD = 1_000_000  # Microseconds, the longest Linux allows. Longer means fewer
 PARK_MIB = 256
 PARK_QUOTA = 20_000  # 2% of one core
 UNLIMITED = -1
+# Who goes first when the processor is full. Docker's own default is NORMAL. Clients that are starting or
+# parked keep it: they need little, but on time. Nobody is held back while there is processor time to spare.
+NORMAL = 1024
+STEERED = 4096
+BACKGROUND = 256
+STEERED_FPS = 60  # What the dashboard asks for on the client being controlled.
 SWAP_NEEDED_KIB = 1 << 20  # One parked client moves out several hundred MiB.
 TIMEOUT = 60
 IMAGE = "tonic-local:dev"
@@ -34,8 +40,14 @@ done 2>/dev/null
 """
 
 
-def apply(cid, memory, swap, quota):
-    sp.run(["docker", "update", "--memory", memory, "--memory-swap", swap,
+def priority(mode, fps):
+    if mode != "cpu-render":
+        return NORMAL
+    return STEERED if fps >= STEERED_FPS else BACKGROUND
+
+
+def apply(cid, memory, swap, quota, shares=NORMAL):
+    sp.run(["docker", "update", "--memory", memory, "--memory-swap", swap, "--cpu-shares", str(shares),
             "--cpu-period", str(PERIOD), "--cpu-quota", str(quota), cid],
            check=True, timeout=TIMEOUT, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
@@ -63,10 +75,10 @@ def full_speed(cid):
                 limit_cpu(cid, quota)
 
 
-def restore(cid):
+def restore(cid, shares=NORMAL):
     """Return the full budget. The swap limit stays high while pages are still swapped out."""
     try:
-        apply(cid, FULL_MEMORY, SWAP_LIMIT, UNLIMITED)
+        apply(cid, FULL_MEMORY, SWAP_LIMIT, UNLIMITED, shares)
         return True
     except (sp.SubprocessError, OSError):
         return False

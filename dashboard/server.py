@@ -41,6 +41,9 @@ MODIFIERS = 1 | 0x100000  # Android's Shift and Caps Lock.
 MAX_TEXT = 2000  # Bytes of UTF-8 in one message.
 # A live view asks for the next frame while the last one is still on its way.
 FRAME_STREAMS = 2
+# Side by side gets the pictures of all screens that are not steered over one connection.
+WATCH_GAP = 1 / 15  # Seconds between two pictures of one client. Its own pace can be slower.
+WATCH_RETRY = 1
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript")}
@@ -182,11 +185,11 @@ class Worker:
             return next((b for b in self.frames if not b.lock.locked()), self.frames[0]).call(cmd)
         return self.control.call(cmd)
 
-    def restore(self):
+    def restore(self, shares=budget.NORMAL):
         """Give the client its full budget, stopping any squeeze in progress."""
         self.cancel.set()
         with self.budget_lock:
-            budget.restore(self.id)
+            budget.restore(self.id, shares)
 
     def park(self, cancel):
         with self.budget_lock:
@@ -202,7 +205,7 @@ class Worker:
     def apply(self, cmd):
         if self.demo:
             return self.call(cmd)
-        self.restore()
+        self.restore(budget.priority(cmd["mode"], cmd["fps"]))
         result = self.call(cmd)
         if result.get("ok") and self.last:
             self.last = dict(self.last, mode=cmd["mode"], fps=cmd["fps"])
@@ -217,10 +220,14 @@ class Worker:
         self.parking.start()
 
     def repark(self):
-        """Shrink a client again after a rejoin, unless somebody is using it."""
+        """Shrink a client again after a rejoin. If somebody is using it, give it back its priority instead."""
         with self.tune_lock:
-            if self.last.get("mode") == "minimal" and self.last.get("state") == "in_game":
+            if self.last.get("state") != "in_game":
+                return
+            if self.last.get("mode") == "minimal":
                 self.start_parking()
+            else:
+                self.restore(budget.priority(self.last.get("mode"), self.last.get("fps") or 0))
 
     def why(self):
         """What ended the last game, or None if the client cannot say."""
@@ -334,6 +341,14 @@ class Launches:
             return self.last
 
 
+def several(ids):
+    """Client IDs from a request that names more than one."""
+    if (not isinstance(ids, list) or not 0 < len(ids) <= MAX_SYNC or len(set(map(str, ids))) != len(ids)
+            or not all(isinstance(cid, str) and re.fullmatch("[0-9a-f]{64}", cid) for cid in ids)):
+        raise ValueError
+    return ids
+
+
 class Fleet:
     def __init__(self, demos, endpoint=""):
         self.demos, self.endpoint = demos, endpoint
@@ -398,10 +413,8 @@ class Fleet:
 
     def together(self, cmd, body):
         """Send one input or setting to several clients at the same moment."""
-        ids = body["ids"]
-        if (cmd["op"] not in (*INPUTS, "set_tuning") or "id" in body or not isinstance(ids, list)
-                or not 0 < len(ids) <= MAX_SYNC or len(set(map(str, ids))) != len(ids)
-                or not all(isinstance(cid, str) and re.fullmatch("[0-9a-f]{64}", cid) for cid in ids)):
+        ids = several(body["ids"])
+        if cmd["op"] not in (*INPUTS, "set_tuning") or "id" in body:
             raise ValueError
         with self.lock:
             workers = {cid: self.workers[cid] for cid in ids if cid in self.workers}
@@ -419,6 +432,39 @@ class Fleet:
         if cmd["op"] == "set_tuning":  # Unfinished means the outcome is unknown.
             failed, behind = failed + behind, []
         return {"ok": True, "failed": failed, "behind": behind}
+
+    def watch(self, body, send):
+        """Pass on the pictures of several clients, each at its own pace, until send() fails or all are gone."""
+        gone, turn = threading.Event(), threading.Lock()
+
+        def picture(worker):
+            # In Saver there is nothing to see, and asking costs a parked client its little processor time.
+            if worker.last.get("mode") == "minimal" and not worker.demo:
+                return b""
+            try:
+                frame = worker.call({"op": "frame"})
+            except (OSError, ValueError):
+                return b""
+            return frame if isinstance(frame, bytes) else b""
+
+        def follow(cid):
+            while not gone.is_set() and (worker := self.workers.get(cid)):
+                asked = time.monotonic()
+                image = picture(worker)
+                with turn:
+                    if gone.is_set():  # Nothing may follow a picture that was cut short.
+                        return
+                    try:
+                        send(cid.encode() + len(image).to_bytes(4, "big") + image)
+                    except OSError:  # The page left or stopped reading.
+                        return gone.set()
+                gone.wait(max(0, (WATCH_GAP if image else WATCH_RETRY) - (time.monotonic() - asked)))
+
+        followers = [threading.Thread(target=follow, args=(cid,), daemon=True) for cid in body["ids"]]
+        for thread in followers:
+            thread.start()
+        for thread in followers:
+            thread.join()
 
     def rejoin(self, body):
         with self.lock:
@@ -493,6 +539,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def stream(self, body):
+        """Pictures until the page leaves. Each is a client ID, a length of 4 bytes and a JPEG, empty if it failed."""
+        if set(body) != {"op", "ids"}:
+            raise ValueError
+        several(body["ids"])
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.server.fleet.watch(body, self.wfile.write)
+
     def do_GET(self):
         if self.headers.get("Host") != self.server.host or self.path not in STATIC:
             return self.reply(404, {})
@@ -513,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise ValueError
+            if body.get("op") == "watch":
+                return self.stream(body)
             result = self.server.fleet.handle(body)
         except (TypeError, ValueError, RecursionError):
             return self.reply(400, {"error": "Invalid control request."})

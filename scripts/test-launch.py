@@ -17,12 +17,22 @@ import launch
 
 class LaunchTests(unittest.TestCase):
     def test_capacity(self):
-        for report in ('3071 4 0 4096 1024', '4096 4 7 4096 1024',
-                       '4096 4 0 16384 1024', '4096 4 0 4096 999'):
+        for report in ('3071 4 0 4096 1024 100', '4096 4 7 4096 1024 40',
+                       '4096 4 0 16384 1024 100', '4096 4 0 4096 999 100'):
             with patch.object(launch, 'docker', return_value=report), self.assertRaises(SystemExit):
                 launch.capacity('image')
-        with patch.object(launch, 'docker', return_value='3072 4 1 4096 1024'):
-            launch.capacity('image')
+        # A high load made of clients that give way is no reason to refuse.
+        for report in ('3072 4 1 4096 1024 100', '3072 4 7 4096 1024 80'):
+            with patch.object(launch, 'docker', return_value=report):
+                launch.capacity('image')
+
+    def test_drawing_uses_half_the_processors_up_to_four(self):
+        script = launch.RUN[launch.RUN.index('threads='):launch.RUN.index('profile=')]
+        for processors, threads in ((1, 1), (2, 1), (4, 2), (6, 3), (8, 4), (32, 4)):
+            shown = launch.sp.check_output(['bash', '-euo', 'pipefail', '-c',
+                                            f'nproc() {{ echo {processors}; }}\n{script}\necho $threads'], text=True)
+            self.assertEqual(int(shown), threads, processors)
+        self.assertIn('--llvmpipe-threads "$threads"', launch.RUN)
 
     def test_cached_generation(self):
         import json
@@ -66,7 +76,7 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(launch.graphics(), [])
 
     def test_client_falls_back_to_software_rendering(self):
-        block = launch.RUN[launch.RUN.index('if [[ -n "${EASYAFK_GPU'):launch.RUN.index('profile=')]
+        block = launch.RUN[launch.RUN.index('if [[ -n "${EASYAFK_GPU'):launch.RUN.index('threads=')]
         script = 'eglinfo() { echo "$FOUND"; }; timeout() { shift; "$@"; }\n' + block + \
             'echo "${GALLIUM_DRIVER:-software} ${LD_LIBRARY_PATH:-none}"'
         for found, wanted in (('OpenGL renderer string: D3D12 (NVIDIA GeForce)', 'd3d12 /gpu'),

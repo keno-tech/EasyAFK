@@ -74,6 +74,17 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(value(run.call_args, '--memory-swap'), budget.SWAP_LIMIT)
 
 
+    def test_the_steered_client_goes_before_parked_ones_and_those_before_the_rest(self):
+        steered, custom = budget.priority('cpu-render', 60), budget.priority('cpu-render', 15)
+        self.assertGreater(steered, budget.NORMAL)
+        self.assertLess(custom, budget.NORMAL)
+        self.assertEqual(budget.priority('minimal', 1), budget.NORMAL)
+        with patch.object(budget.sp, 'run') as run:
+            budget.restore('c', steered)
+            budget.park('c', 0)
+        # A parked client needs little, but needs it on time to stay connected.
+        self.assertEqual([value(c, '--cpu-shares') for c in run.call_args_list], [str(steered), str(budget.NORMAL)])
+
     def test_full_speed_puts_an_existing_limit_back(self):
         for quota, updates in ((20000, ['-1', '20000']), (0, []), (-1, [])):
             with patch.object(budget.sp, 'check_output', return_value=f'{quota}\n'), \
@@ -184,7 +195,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_parked_client_is_restored_when_the_server_goes_quiet(self):
         _, _, restore = self.status(self.worker(**self.REPLY), parked=True, quiet_s=server.RESCUE_AFTER)
-        restore.assert_called_once_with('a' * 64)
+        restore.assert_called_once_with('a' * 64, budget.NORMAL)
 
     def test_rendering_gets_its_budget_before_the_mode_changes(self):
         worker, order = self.worker(**self.REPLY), []
@@ -194,6 +205,13 @@ class WorkerTests(unittest.TestCase):
             worker.tune({'op': 'set_tuning', 'mode': 'cpu-render', 'fps': 15})
         self.assertEqual(order, ['restore', 'tune'])
         park.assert_not_called()
+
+    def test_each_pace_brings_its_own_priority(self):
+        worker = self.worker(**self.REPLY)
+        with patch.object(budget, 'apply') as apply, patch.object(worker, 'call', return_value={'ok': True}):
+            for fps in (60, 15):
+                worker.tune({'op': 'set_tuning', 'mode': 'cpu-render', 'fps': fps})
+        self.assertEqual([c.args[-1] for c in apply.call_args_list], [budget.STEERED, budget.BACKGROUND])
 
     def test_saver_parks_only_a_live_client_in_game(self):
         for demo, state, expected in ((False, 'in_game', 1), (False, 'starting', 0), (True, 'in_game', 0)):
@@ -220,7 +238,7 @@ class WorkerTests(unittest.TestCase):
         worker, steps = self.worker(**self.REPLY), []
         started = threading.Event()
 
-        def slow(cid, memory, swap, quota):
+        def slow(cid, memory, swap, quota, *_):
             steps.append((memory, quota))
             started.set()
             time.sleep(.05)

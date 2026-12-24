@@ -158,7 +158,8 @@ starts, keep the terminal open and use Ctrl-C to stop the client. Closing the pa
 the dashboard leaves the clients running. The launcher serializes starts on
 this host through entry into the game and an extra ten seconds. It checks for
 3 GiB available in the Docker VM, 1 GiB available on disk, 4 KiB pages and
-a one-minute system load at most 1.5 times the CPU count. These are admission
+a one-minute system load at most 1.5 times the CPU count, or proof that a new client
+would still get half a processor core. These are admission
 checks, not reservations. The 2 GiB container limit includes startup. A large
 game can exceed it and exit. Monitor the VM separately when adding clients.
 
@@ -176,8 +177,9 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   Pasting into the preview types the text without pressing Enter. Roblox does not
   draw the text of a selected box, so the dashboard does. Passwords appear as dots.
 - **On Windows with a graphics card**, clients draw on it through WSL. Without one,
-  or if it does not answer, they render in software on one CPU core as before. In
-  software 60 FPS is a limit, not a promise. Start EasyAFK with
+  or if it does not answer, they render in software with half of the processor cores, up to
+  four per client. In software 60 FPS is a limit, not a promise. When the processor is full,
+  the client you control goes first, then parked and starting ones, then the others on screen. Start EasyAFK with
   `EASYAFK_GPU=off` in the Linux environment to always use software. A client
   picks its renderer when it starts.
 - **Start all** in the overview starts every signed-in saved account, one after
@@ -289,7 +291,8 @@ For a fair comparison, keep the same scene and wait at least 30 seconds
 after joining. Run `python3 -B scripts/test-launch.py` for the offline
 capacity, cache integrity, join and hidden input tests, and
 `python3 -B scripts/test-budget.py` for parking and lost connections, and
-`python3 -B scripts/test-sync.py` for synced controls, and
+`python3 -B scripts/test-sync.py` for synced controls,
+`python3 -B scripts/test-watch.py` for the pictures of Side by side, and
 `python3 -B scripts/test-rejoin.py` for rejoining. On Linux,
 `python3 -B scripts/test-windows.py` covers the Windows app's saved accounts and shutdown.
 

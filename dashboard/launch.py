@@ -120,6 +120,9 @@ if [[ -n "${EASYAFK_GPU:-}" ]]; then
     found=$(timeout 20 eglinfo -B -p surfaceless 2>/dev/null || true)
     if [[ $found != *"D3D12 ("* || $found == *"Basic Render"* ]]; then unset GALLIUM_DRIVER LD_LIBRARY_PATH; fi
 fi
+# Without a graphics card, drawing is nearly all the work, and one thread manages only a few pictures a second.
+threads=$(($(nproc) / 2))
+threads=$((threads < 1 ? 1 : threads > 4 ? 4 : threads))
 profile=/tmp/.local/share/tonic/profiles/test
 mkdir -p /tmp/.cache/tonic "$profile/data" "$profile/run"
 ln -s /shared/assets /tmp/.cache/tonic/assets
@@ -134,7 +137,7 @@ ln -s /var/tmp/patches "$files/appData/OTAPatchBackups"
 lib=(/shared/install/lib/*/libroblox.so)
 exec /shared/runtime --apk /shared/install/base.apk \
  --lib-dir "${lib[0]%/*}" --profile test --cookie-stdin --graphics-mode cpu-render \
- --fps 5 --llvmpipe-threads 1 --malloc-arena-max 2 \
+ --fps 5 --llvmpipe-threads "$threads" --malloc-arena-max 2 \
  --join-url "roblox://experiences/start?placeId=$1" --run 0 >run.log 2>&1
 """
 
@@ -174,20 +177,37 @@ def graphics():
 # Leave room for OS, VM and existing clients. Serialize until the previous join settles.
 RESERVE_MIB = 1024
 START_MIB = 2048
+# Clients that only draw in the background give way, so a high load alone does not mean there is no room.
+# Two busy processes show how much of a processor a new client would get, in percent.
+START_CPU_PCT = 50
+CPU_PROBE = """
+import os, time
+pipe, out = os.pipe()
+for _ in range(2):
+    if not os.fork():
+        end = time.monotonic() + .5
+        while time.monotonic() < end:
+            pass
+        os.write(out, b"%d\\n" % (time.process_time() * 200))
+        os._exit(0)
+os.wait(), os.wait()
+print(min(map(int, os.read(pipe, 99).split())))
+"""
 
 
 def capacity(image):
     data = docker("run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
                   image, "sh", "-ec", "awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo; "
-                  "nproc; cut -d' ' -f1 /proc/loadavg; getconf PAGE_SIZE; df -Pm /var/tmp | tail -1 | awk '{print $4}'")
-    free, cpus, load, page, disk = data.split()
+                  "nproc; cut -d' ' -f1 /proc/loadavg; getconf PAGE_SIZE; df -Pm /var/tmp | tail -1 | awk '{print $4}'; "
+                  'python3 -I -c "$1"', "capacity", CPU_PROBE)
+    free, cpus, load, page, disk, cpu = data.split()
     if int(page) != 4096:
         raise SystemExit("Use a Linux host with 4 KiB pages.")
     if int(disk) < 1024:
         raise SystemExit("Insufficient Docker disk space for a private cache.")
     if int(free) < START_MIB + RESERVE_MIB:
         raise SystemExit(f"Only {free} MiB available. Leave 3 GiB free before starting another client.")
-    if float(load) > 1.5 * int(cpus):
+    if float(load) > 1.5 * int(cpus) and int(cpu) < START_CPU_PCT:
         raise SystemExit("Host load is high. Let existing clients settle before starting another.")
 
 

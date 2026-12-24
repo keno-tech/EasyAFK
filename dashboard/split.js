@@ -4,9 +4,10 @@
    Every client on a screen keeps rendering, so moving from one to the next is instant.
    Input goes only to state.control, as in Focus. app.js calls the functions assigned to split at the end. */
 
-const PANE_FRAME_MS = 100; // Screens that are not being steered. The steered one uses the loop of Focus.
-const PANE_TICK_MS = 30;
-const PANE_STREAMS = 2; // With the steered screen, input and the list, this fills the six connections of a browser.
+const WATCH_RETRY_MS = 500;
+const OLDER_SERVER_MS = 30;
+const WATCH_HEAD = 68; // Client ID and length in front of every picture. Matches server.py.
+const PNG_START = 0x89; // Clients started by an older version send PNG.
 const DRAG_START_PX = 6;
 const COLUMNS = 24; // Widths snap to these, so screens line up. Matches style.css.
 const MIN_SPAN = 4;
@@ -125,7 +126,7 @@ function openPanes() {
 
 /** Start the clients that wait for it, and give every screen the pace that fits their number. */
 async function wakePanes() {
-  wakePaneLoop();
+  watchPanes();
   // Changing the pace of a client whose start is still queued would call off that start. The next list update does it.
   const queuedStart = (id) => waking.has(id) && queued.has(id);
   const ready = paneIds().filter((id) => onPane(id) && canSync(findClient(id)) && !queuedStart(id) && !matches(heading(id), paneSettings(id)));
@@ -145,6 +146,7 @@ async function wakePanes() {
 function restPanes() {
   for (const id of paneIds()) if (isRendering(heading(id))) pending.add(id);
   rest(paneIds());
+  watchPanes();
 }
 
 /** The list of clients changed. */
@@ -155,28 +157,85 @@ function updatePanes() {
   if (state.view === 'split' && !document.hidden) wakePanes();
 }
 
-const paneTimers = [];
-let paneRun = 0;
+let watching = { key: '', leave: new AbortController() }; // The clients whose pictures are arriving
 
-function wakePaneLoop() {
-  paneRun += 1;
-  for (let stream = 0; stream < PANE_STREAMS; stream += 1) {
-    clearTimeout(paneTimers[stream]);
-    paneTimers[stream] = setTimeout(paneStep, stream * PANE_TICK_MS, paneRun, stream);
+/** Get the pictures of all screens in sight over one connection. The steered one uses the loop of Focus. */
+function watchPanes() {
+  const open = !document.hidden && state.view === 'split';
+  const ids = state.panes.filter((id, index) => open && id && id !== state.control?.id && seenPanes.has(index)
+    && findClient(id) && isRendering(findClient(id)));
+  const key = ids.join();
+  if (key === watching.key) return;
+  watching.leave.abort();
+  watching = { key, leave: new AbortController() };
+  if (ids.length) followPanes(ids, watching);
+}
+
+async function followPanes(ids, mine) {
+  while (mine === watching) {
+    let older = false; // The page is newer than the server until EasyAFK restarts.
+    try {
+      older = (await receiveFrames(ids, mine)) === 400;
+    } catch {
+      // The connection ended. Open it again.
+    }
+    if (older) await askFrames(ids, mine);
+    await new Promise((resolve) => setTimeout(resolve, older ? OLDER_SERVER_MS : WATCH_RETRY_MS));
   }
 }
 
-/** Refresh the screens that are not being steered, the oldest picture first. */
-async function paneStep(run, stream) {
-  if (document.hidden || state.view !== 'split') return;
-  const now = Date.now();
-  const due = (client) => now - lastAttempt(client.id) >= Math.max(PANE_FRAME_MS, 1000 / client.fps);
-  const [next] = state.panes.map((id, index) => (id && id !== state.control?.id && seenPanes.has(index) ? findClient(id) : null))
-    .filter((client) => client && isRendering(client) && !framesInFlight.has(client.id) && due(client))
-    .sort((a, b) => lastAttempt(a.id) - lastAttempt(b.id));
-  if (next) await fetchFrame(next.id);
-  if (run !== paneRun) return;
-  paneTimers[stream] = setTimeout(paneStep, next ? 5 : PANE_TICK_MS, run, stream);
+/** One picture of each client, two at a time. */
+async function askFrames(ids, mine) {
+  const left = [...ids];
+  const ask = async () => { while (left.length && mine === watching) await fetchFrame(left.shift()); };
+  await Promise.all([ask(), ask()]);
+}
+
+/** Show pictures as they arrive. Returns the status if the server refuses. */
+async function receiveFrames(ids, mine) {
+  const response = await fetch('/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Tonic': '1' },
+    body: JSON.stringify({ op: 'watch', ids }),
+    signal: mine.leave.signal,
+  });
+  if (!response.ok) return response.status;
+  const take = byteReader(response.body.getReader());
+  while (mine === watching) {
+    const head = await take(WATCH_HEAD);
+    const id = new TextDecoder().decode(head.subarray(0, 64));
+    const image = await take(new DataView(head.buffer).getUint32(64));
+    if (mine !== watching) break;
+    if (image.length) keepFrame(id, new Blob([image], { type: image[0] === PNG_START ? 'image/png' : 'image/jpeg' }), ++frameOrder);
+    else frameErrors.set(id, { message: 'The client did not send one.', at: Date.now() });
+    drawFrame(id);
+  }
+  return response.status;
+}
+
+/** Returns take(count), which waits for that many bytes. */
+function byteReader(reader) {
+  let chunks = [];
+  let held = 0;
+  return async (count) => {
+    while (held < count) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('The stream ended');
+      chunks.push(value);
+      held += value.length;
+    }
+    const bytes = new Uint8Array(count);
+    let at = 0;
+    while (at < count) {
+      const [first, ...later] = chunks;
+      const part = first.subarray(0, count - at);
+      bytes.set(part, at);
+      at += part.length;
+      chunks = part.length < first.length ? [first.subarray(part.length), ...later] : later;
+    }
+    held -= count;
+    return bytes;
+  };
 }
 
 /* ---------- Steering ---------- */
@@ -382,6 +441,7 @@ const paneSight = new IntersectionObserver((entries) => {
     if (entry.isIntersecting) seenPanes.add(index);
     else seenPanes.delete(index);
   }
+  watchPanes();
 });
 
 /* ---------- Drawing ---------- */
@@ -423,6 +483,7 @@ function renderPanes() {
   document.body.dataset.wide = String(layout.wide);
   setText($('toggle-list'), layout.wide ? 'Show list' : 'Hide list');
   sizePanes();
+  watchPanes();
 }
 
 /** What to show on a screen without a picture. */
