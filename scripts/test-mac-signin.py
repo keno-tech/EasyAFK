@@ -1,6 +1,6 @@
 """Test the Mac account helper against a fake Roblox. Uses a throwaway folder and keychain entry.
 
-The sign-in window opens briefly. Add --no-window to skip it.
+The sign-in and security check windows open briefly. Add --no-window to skip it.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -36,6 +36,11 @@ class Roblox(BaseHTTPRequestHandler):
             return self.reply(200, page + b"<script>setTimeout(()=>open('/popup'),1500)</script>", "not-signed-in")
         if self.path == "/popup":
             return self.reply(200, page + b"<script>opener.location='/home';close()</script>")
+        if self.path == "/games/777":
+            # Like Roblox: only a signed-in page has Play, which opens the app's link from a frame.
+            play = b"<script>location='http://localhost:1/away';setTimeout(()=>{let f=document.createElement('iframe');" \
+                   b"f.src='roblox-player:1+cookie:'+document.cookie.includes('ROBLOSECURITY');document.body.append(f)},1500)</script>"
+            return self.reply(200, page + (play if value in self.users else b""), self.replace.get("page"))
         if self.path == "/home":
             return self.reply(200, page, ALICE)
         if self.status:
@@ -150,7 +155,8 @@ class SignInTests(unittest.TestCase):
     def test_invalid_values(self):
         for value in ("", "has space", "a;b", "a,b", "x" * 16384):
             self.assertEqual(self.run_helper("put", text=value + "\n").returncode, 1, value[:20])
-        for args in ([], ["session", "0"], ["session", "-5"], ["session", "x"], ["remove"], ["put", "extra"]):
+        for args in ([], ["session", "0"], ["session", "-5"], ["session", "x"], ["remove"], ["put", "extra"],
+                     ["play", "11"], ["play", "11", "0"], ["play", "11", "x"], ["play", "x", "777"]):
             self.assertEqual(self.run_helper(*args).returncode, 1, args)
 
     def test_unreadable_file_is_set_aside(self):
@@ -181,6 +187,22 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), dict(id="11", name="Alice", expired=False))
         self.assertEqual(self.run_helper("session", "11").stdout, ALICE + "\n")
+
+    @unittest.skipUnless(WINDOW, "window skipped")
+    def test_play_opens_the_app_signed_in_and_keeps_a_new_session(self):
+        self.put(ALICE)
+        self.roblox.replace["page"] = PREFIX + "C"
+        self.roblox.users[PREFIX + "C"] = dict(id=11, name="Alice")
+        result = self.run_helper("play", "11", "777")
+        # The page's scripts cannot read the session, and leaving Roblox in this window is refused.
+        self.assertEqual((result.returncode, result.stdout), (0, "opened roblox-player:1+cookie:false\n"), result.stderr)
+        self.assertEqual(self.run_helper("session", "11").stdout, PREFIX + "C\n")
+
+    def test_play_needs_a_working_session(self):
+        self.put(ALICE)
+        self.roblox.users.pop(ALICE)
+        self.assertEqual(self.run_helper("play", "11", "777").returncode, 3)
+        self.assertEqual(self.run_helper("play", "22", "777").returncode, 3)
 
 
 if __name__ == "__main__":

@@ -53,7 +53,7 @@ Quitting the browser leaves the dashboard and VM running. Logs are in
 `~/Library/Logs/EasyAFK.log` and `EasyAFK-dashboard.log`. Run
 `python3 -B scripts/test-mac-app.py` for the startup tests and
 `python3 -B scripts/test-mac-signin.py` for saved accounts. The second one briefly
-opens a window with a fake sign-in page.
+opens windows with fake Roblox pages.
 
 ## Try it without an account
 
@@ -234,9 +234,15 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   game ended the session on purpose, such as a kick, a ban or the account being
   used elsewhere. The client's page says which. **Rejoin game** there tries again.
 - When Roblox needs a **security check**, before the first game or later, the client
-  stays open and the page lists the account at the top. Join a game with that account
-  in the Roblox app, complete the check, then choose **Join again**. There is no time
-  limit, and other accounts can start meanwhile. EasyAFK never answers a check itself.
+  stays open and the page lists the account at the top. There is no time limit, and
+  other accounts can start meanwhile. EasyAFK never answers a check itself.
+  - On the Mac, choose **Open Roblox**. The game's page opens signed in as that
+    account. Press **Play** and complete the check in the Roblox app. When its log
+    (`~/Library/Logs/Roblox`) says the account got into the game, the waiting client
+    joins by itself. Close the Roblox app then, because an account can only be in one
+    game. The app stays signed in as that account.
+  - Otherwise join a game with that account in the Roblox app anywhere, complete the
+    check, then choose **Join again**.
 - Linux cgroup v2 supplies whole-container RAM, working set (RAM less
   inactive file cache) and CPU use relative to one core. The first CPU
   sample needs two polls. Process RSS can count shared mappings. Do not
@@ -298,7 +304,8 @@ capacity, cache integrity, join and hidden input tests, and
 `python3 -B scripts/test-budget.py` for parking and lost connections, and
 `python3 -B scripts/test-sync.py` for synced controls,
 `python3 -B scripts/test-watch.py` for the pictures of Side by side, and
-`python3 -B scripts/test-rejoin.py` for rejoining. On Linux,
+`python3 -B scripts/test-rejoin.py` for rejoining, and
+`python3 -B scripts/test-checks.py` for security checks. On Linux,
 `python3 -B scripts/test-windows.py` covers the Windows app's saved accounts and shutdown.
 
 ## Single-place check

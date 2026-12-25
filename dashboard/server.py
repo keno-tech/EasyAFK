@@ -16,6 +16,7 @@ import sys
 from urllib.parse import quote
 
 import budget
+import checks
 import lane
 import supervisor
 import watch
@@ -369,6 +370,7 @@ class Fleet:
         self.scan = None
         self.last_scan = 0.0
         self.supervisor = supervisor.Supervisor(self.snapshot)
+        self.checks = checks.Checks(self.passed)
 
     def listed(self, worker):
         client, plan = worker.status(), self.supervisor.summary(worker.id)
@@ -488,6 +490,26 @@ class Fleet:
             return {"error": "Select a connected client."}
         return self.supervisor.request(worker, worker.recent(supervisor.EVERY))
 
+    def needs_check(self, cid):
+        return (self.supervisor.summary(cid) or {}).get("reason") == "security"
+
+    def check(self, body):
+        """Open the waiting client's game as its account, so the user can complete the check in the Roblox app."""
+        cid, user = body.get("id"), body.get("user")
+        if set(body) != {"op", "id", "user"} or not isinstance(cid, str) or not isinstance(user, str) or not re.fullmatch(saved_accounts.USER, user):
+            raise ValueError
+        with self.lock:
+            worker = self.workers.get(cid)
+        if worker is None or not self.needs_check(cid):
+            return {"error": "This account does not need a security check now."}
+        place = worker.recent(supervisor.EVERY).get("place_id")
+        return self.checks.open(cid, user, place) if place else {"error": "Its game is not known. Start it again."}
+
+    def passed(self, cid):
+        """The account got into a game in the Roblox app. The user may have asked to join again already."""
+        if self.needs_check(cid):
+            self.rejoin({"id": cid})
+
     def handle(self, body):
         can_launch = not self.demos and bool(sys.platform == "darwin" or saved_accounts.helper())
         if body.get("op") == "launch" and can_launch:
@@ -503,7 +525,11 @@ class Fleet:
             if result["canSignIn"]:
                 result.update(signin=self.saved.status(), accounts=self.saved.accounts(),
                               accountsProblem=self.saved.problem)
+                if sys.platform == "darwin":  # Only the Mac app can open the Roblox app so far.
+                    result.update(canCheck=True, check=self.checks.status())
             return result
+        if body.get("op") == "check" and can_launch:
+            return self.check(body)
         if body.get("op") == "rejoin":
             return self.rejoin(body)
         cmd = command(body)

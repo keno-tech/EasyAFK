@@ -10,16 +10,29 @@ enum Roblox {
     #if TESTING
     static let lookup = URL(string: ProcessInfo.processInfo.environment["TEST_ROBLOX"]! + "/v1/users/authenticated")!
     static let signIn = URL(string: ProcessInfo.processInfo.environment["TEST_ROBLOX"]! + "/login")!
+    static let games = URL(string: ProcessInfo.processInfo.environment["TEST_ROBLOX"]! + "/games")!
     static let domain = "127.0.0.1"
+    private static let scheme = "http", secure = ""
     #else
     static let lookup = URL(string: "https://users.roblox.com/v1/users/authenticated")!
     static let signIn = URL(string: "https://www.roblox.com/login")!
+    static let games = URL(string: "https://www.roblox.com/games")!
     static let domain = "roblox.com"
+    private static let scheme = "https", secure = "; Domain=.roblox.com; Secure"
     #endif
 
     static func owns(_ host: String) -> Bool {
         let host = host.hasPrefix(".") ? String(host.dropFirst()) : host
         return host == domain || host.hasSuffix("." + domain)
+    }
+
+    static func isPage(_ url: URL) -> Bool { url.scheme == scheme && owns(url.host ?? "") }
+
+    static func game(_ place: Int64) -> URL { games.appendingPathComponent(String(place)) }
+
+    /// The session as Roblox itself would set it, out of reach of scripts on the page.
+    static func cookies(for session: String) -> [HTTPCookie] {
+        HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "\(cookieName)=\(session); Path=/; HttpOnly" + secure], for: games)
     }
 
     /// The bare session value from pasted text, or nil if it cannot be one.

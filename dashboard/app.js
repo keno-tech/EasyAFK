@@ -61,6 +61,8 @@ const state = {
   nativePrompt: false,
   launch: null,
   canSignIn: false, // The Mac and Windows apps can save Roblox accounts.
+  canCheck: false,  // The Mac app can open the Roblox app for a security check.
+  check: null,      // the check being completed there: { serial, id, state, error }
   accountsProblem: null,
   accounts: [],     // saved Roblox accounts: { id, name, expired }, never sessions
   view: 'overview', // or 'focus', or 'split' for Side by side, which is in split.js
@@ -236,6 +238,7 @@ async function refreshList() {
         if (state.launch.state === 'expired') toast(`Roblox ended the sign-in for ${before.name}. Choose Start to sign in again.`, 'bad');
         if (state.launch.state === 'failed') noteStartFailure();
       } else if (before?.state === 'pending' && !state.launch) startFailures = 0;
+      settleCheck(Boolean(data.canCheck), data.check || null);
       acceptClients(data.clients);
       settleSignIn(data.signin);
       startNext();
@@ -914,22 +917,73 @@ function renderChecks() {
   if (!waiting.length) return;
   const one = waiting.length === 1;
   setText($('checks-title'), one ? `${waiting[0].name} needs a Roblox security check.` : `${waiting.length} accounts need a Roblox security check.`);
-  setText($('checks-text'), `Join a game with ${one ? 'it' : 'each one'} in the Roblox app and complete the check. Then join again here.`);
+  setText($('checks-text'), checkAdvice(waiting));
   const list = $('checks-list');
-  const shown = new Map([...list.children].map((button) => [button.dataset.id, button]));
-  waiting.forEach((client, index) => {
-    const button = shown.get(client.id) || element('button', 'button');
-    if (!shown.has(client.id)) {
+  const shown = new Map([...list.children].map((button) => [button.dataset.key, button]));
+  const wanted = waiting.flatMap((client) => [
+    ...(canOpenRoblox(client) ? [{ key: `open ${client.id}`, text: `Open Roblox: ${client.name}`, run: () => openRoblox(client.id) }] : []),
+    { key: `join ${client.id}`, text: `Join again: ${client.name}`, run: () => rejoinClient(client.id) },
+  ].map((item) => ({ ...item, off: busy.has(client.id) })));
+  wanted.forEach(({ key, text, run, off }, index) => {
+    const button = shown.get(key) || element('button', key.startsWith('open') ? 'button primary' : 'button');
+    if (!shown.has(key)) {
       button.type = 'button';
-      button.dataset.id = client.id;
-      button.addEventListener('click', () => rejoinClient(client.id));
+      button.dataset.key = key;
+      button.addEventListener('click', run);
     }
-    shown.delete(client.id);
-    setText(button, `Join again: ${client.name}`);
-    button.disabled = busy.has(client.id);
+    shown.delete(key);
+    setText(button, text);
+    button.disabled = off;
     if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
   });
   for (const button of shown.values()) button.remove();
+}
+
+/** Whether Roblox's own page can open already signed in as this account. */
+function canOpenRoblox(client) {
+  const profile = profileFor(client);
+  return state.canCheck && Boolean(profile) && hasLogin(profile);
+}
+
+function checkAdvice(waiting) {
+  const current = waiting.find((client) => client.id === state.check?.id);
+  if (current && state.check.state === 'window') return `Press Play in the Roblox window for ${current.name}.`;
+  if (current && state.check.state === 'app') {
+    return `Complete the check in the Roblox app. ${current.name} joins here by itself once it is in the game there.`;
+  }
+  const one = waiting.length === 1;
+  if (waiting.some(canOpenRoblox)) return 'Open Roblox, press Play and complete the check in the Roblox app. The account then joins here by itself.';
+  return `Join a game with ${one ? 'it' : 'each one'} in the Roblox app and complete the check. Then join again here.`;
+}
+
+/** Take in how the check in the Roblox app is going, and say how it ended. */
+function settleCheck(canCheck, check) {
+  const before = state.check;
+  state.canCheck = canCheck;
+  state.check = check;
+  if (!before || before.serial !== check?.serial || before.state === check.state) return;
+  const name = findClient(check.id)?.name || 'The account';
+  if (check.state === 'passed') toast(`${name} got into the game in the Roblox app. Joining here now.`);
+  if (check.state === 'failed') toast(`${name}: ${check.error}`, 'bad');
+  if (check.state === 'expired') toast(`Roblox ended the sign-in for ${name}. Shut it down and start it to sign in again.`, 'bad');
+}
+
+async function openRoblox(id) {
+  const client = findClient(id);
+  const profile = client && profileFor(client);
+  if (!profile || busy.has(id)) return;
+  busy.add(id);
+  render();
+  try {
+    const { serial } = await api({ op: 'check', id, user: profile.user });
+    state.check = { serial, id, state: 'window' };
+  } catch (error) {
+    toast(`${client.name}: ${errorText(error)}`, 'bad');
+  } finally {
+    busy.delete(id);
+    runQueued([id]);
+    render();
+  }
 }
 
 function render() {
