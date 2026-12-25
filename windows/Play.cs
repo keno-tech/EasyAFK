@@ -21,7 +21,7 @@ internal sealed class PlayForm : Form
     readonly Account account;
     readonly Uri page;
     readonly Action<string> start;
-    bool finished;
+    bool finished, closing;
 
     /// <summary>Whether Play was pressed and the Roblox app opened.</summary>
     public bool Played { get; private set; }
@@ -52,6 +52,7 @@ internal sealed class PlayForm : Form
             TopMost = true; Activate(); TopMost = false;
             await Open();
         };
+        FormClosing += (s, e) => closing = true;
         FormClosed += (s, e) => view.Dispose();
     }
 
@@ -60,7 +61,7 @@ internal sealed class PlayForm : Form
     /// <summary>Without the app, Play would do nothing at all: Edge only reports links that Windows knows.</summary>
     public static void RequireRoblox()
     {
-        using (var app = Registry.ClassesRoot.OpenSubKey(Link.TrimEnd(':')))
+        using (var app = Registry.ClassesRoot.OpenSubKey(Link.TrimEnd(':') + @"\shell\open\command"))
             if (app == null) throw new InvalidOperationException("Install the Roblox app from roblox.com first.");
     }
 
@@ -116,14 +117,14 @@ internal sealed class PlayForm : Form
             var cookies = await view.CoreWebView2.CookieManager.GetCookiesAsync(page.AbsoluteUri);
             Session = cookies.FirstOrDefault(c => c.Name == Cookie)?.Value;
             Played = true;
-            if (!IsDisposed) DialogResult = DialogResult.OK;
+            if (!closing) DialogResult = DialogResult.OK;
         }
         catch (Exception e) { Fail(e); }
     }
 
     void Fail(Exception e)
     {
-        if (IsDisposed) return; // Closing the window interrupts whatever was running.
+        if (closing || IsDisposed) return; // Closing the window interrupts whatever was running.
         Error = e is WebView2RuntimeNotFoundException
             ? new InvalidOperationException("Install Microsoft Edge WebView2 Runtime to open Roblox here.", e) : e;
         DialogResult = DialogResult.Abort;

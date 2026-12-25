@@ -22,13 +22,31 @@ static class Tests
     static int Main()
     {
         EmbeddedBrowser.Register();
-        // Edge only reports links that Windows has an app for.
+        // Edge only reports links that Windows has an app for, and remembers which those are. Never runs it.
         bool added = Registry.ClassesRoot.OpenSubKey("roblox-player") == null;
-        if (added) using (var key = Registry.CurrentUser.CreateSubKey(Protocol)) key.SetValue("URL Protocol", "");
-        try { Run(); }
+        try {
+            if (added) {
+                try { PlayForm.RequireRoblox(); Check(false, "a missing app is noticed"); }
+                catch (InvalidOperationException) { Check(true, "a missing app is noticed"); }
+                using (var key = Registry.CurrentUser.CreateSubKey(Protocol)) {
+                    key.SetValue("URL Protocol", "");
+                    using (var command = key.CreateSubKey(@"shell\open\command")) command.SetValue("", "cmd.exe /c exit");
+                }
+            }
+            Run();
+        }
         finally { if (added) Registry.CurrentUser.DeleteSubKeyTree(Protocol); }
         Console.WriteLine(failed == 0 ? "OK" : failed + " FAILED");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Show the window until it closes itself, or for the given time.</summary>
+    static void Show(PlayForm form, int limit = 60000)
+    {
+        using (var timer = new System.Windows.Forms.Timer { Interval = limit, Enabled = true }) {
+            timer.Tick += (s, e) => { timer.Stop(); form.Close(); };
+            form.ShowDialog();
+        }
     }
 
     static void Run()
@@ -57,10 +75,8 @@ static class Tests
 
         string folder = Path.Combine(Path.GetTempPath(), "easyafk-window-" + Guid.NewGuid().ToString("N"));
         var account = new Account { UserId = 11, Username = "Alice", Session = "saved" };
-        using (var form = new PlayForm(folder, account, page, value => link = value))
-        using (var limit = new System.Windows.Forms.Timer { Interval = 60000, Enabled = true }) {
-            limit.Tick += (s, e) => form.Close();
-            form.ShowDialog();
+        using (var form = new PlayForm(folder, account, page, value => link = value)) {
+            Show(form);
             Check(form.Error == null, "the page opens" + (form.Error == null ? "" : ": " + form.Error));
             Check(sent != null && sent.Contains(".ROBLOSECURITY=saved"), "it is signed in as the account");
             Check(link == "roblox-player:1+cookie:false", "Play opens the app, and scripts cannot read the session: " + link);
@@ -68,8 +84,13 @@ static class Tests
             Check(form.Session == "replaced", "a new session is noticed");
         }
         using (var form = new PlayForm(folder, account, page, value => throw new InvalidOperationException("no app"))) {
-            form.ShowDialog();
-            Check(!form.Played && form.Error?.Message == "no app", "a missing app is reported");
+            Show(form);
+            Check(!form.Played && form.Error?.Message == "no app", "an app that does not open is reported");
+        }
+        link = null;
+        using (var form = new PlayForm(folder, account, page, value => link = value)) {
+            Show(form, 50);
+            Check(!form.Played && form.Error == null && link == null, "closing it while it loads only cancels: " + form.Error?.Message);
         }
     }
 }
