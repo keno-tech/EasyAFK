@@ -1,11 +1,12 @@
-"""Let the user pass a Roblox security check in Roblox's own Mac app.
+"""Let the user pass a Roblox security check in Roblox's own app, on a Mac or Windows PC.
 
-The Mac app's helper opens the game's page on roblox.com, signed in as the account. The Play button there
+The EasyAFK app's helper opens the game's page on roblox.com, signed in as the account. The Play button there
 starts the Roblox app, which shows the check to the user. Nothing here sees or answers a check. Once the
 Roblox app's log says the account got into a game, the waiting client is told to join again.
 """
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,7 +16,7 @@ import saved_accounts
 
 LOGS = Path.home() / "Library/Logs/Roblox"
 JOINED = re.compile(rb"game_join_loadtime:[^\n]*\buserid:([0-9]+)")
-LOOK_EVERY = 1
+LOOK_EVERY = 2
 GIVE_UP = 1800  # Seconds after Play. "Join again" still works afterwards.
 
 
@@ -50,6 +51,19 @@ class AppLog:
         return users
 
 
+class HelperLog:
+    """The same answer from the Windows app, because Linux cannot see where Windows keeps the log."""
+    def __init__(self, path, user):
+        self.path, self.user = path, user
+
+    def joined(self):
+        try:
+            answer = subprocess.run([self.path, "joined", self.user], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return set()  # Asked again soon.
+        return {self.user} if answer.stdout.strip() == b"yes" else set()
+
+
 class Checks:
     """The one check the user is completing. `passed` is called with the client's ID afterwards."""
     def __init__(self, passed, logs=None):
@@ -65,7 +79,8 @@ class Checks:
             if self.proc and self.proc.poll() is None:
                 return {"error": "Finish or close the open Roblox window first."}
             # A file, because nobody reads a pipe while the window is open and a full one would freeze it.
-            errors, log = tempfile.TemporaryFile(), AppLog(self.logs or LOGS)
+            errors = tempfile.TemporaryFile()
+            log = AppLog(self.logs or LOGS) if sys.platform == "darwin" else HelperLog(path, user)
             try:
                 self.proc = subprocess.Popen([path, "play", user, str(place)], stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)

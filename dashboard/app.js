@@ -61,7 +61,7 @@ const state = {
   nativePrompt: false,
   launch: null,
   canSignIn: false, // The Mac and Windows apps can save Roblox accounts.
-  canCheck: false,  // The Mac app can open the Roblox app for a security check.
+  canCheck: false,  // The Mac and Windows apps can open the Roblox app for a security check.
   check: null,      // the check being completed there: { serial, id, state, error }
   accountsProblem: null,
   accounts: [],     // saved Roblox accounts: { id, name, expired }, never sessions

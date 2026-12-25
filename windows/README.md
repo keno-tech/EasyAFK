@@ -42,6 +42,14 @@ Stop if Roblox declines the session. See the main README for account risks.
 - Sign-in uses Microsoft Edge WebView2 in private mode, which current Windows
   includes. The window title shows the page address.
 
+## Security checks
+
+When Roblox wants a security check, the dashboard names the account at the top. Choose
+**Open Roblox** there. A window opens the game's page signed in as that account. Press
+**Play** and complete the check yourself in the Roblox app, which has to be installed.
+EasyAFK reads the Roblox app's log to see that the account got into the game, then the
+waiting client joins by itself. Close the Roblox app then. It stays signed in as that account.
+
 ## What setup changes
 
 - A shortcut opens the copy in `%LOCALAPPDATA%\Tonic`. The setup log,
@@ -105,7 +113,8 @@ From the repository root, with the .NET SDK and NuGet access, run
 executable is `windows/bin/Release/net48/EasyAFKSetup.exe`. Linux scripts,
 the dashboard and the WebView2 libraries are embedded. The executable uses the Windows .NET Framework runtime.
 On Linux, `python3 -B scripts/test-windows.py` tests the Linux side with a fake launcher.
-`dotnet run --project scripts/update-tests` tests the updater.
+`dotnet run --project scripts/update-tests` tests the updater and the Roblox log.
+On Windows, `dotnet run --project scripts/window-tests` tests the security check window.
 
 ## Release
 

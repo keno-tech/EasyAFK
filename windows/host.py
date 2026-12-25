@@ -21,7 +21,7 @@ import threading
 import time
 
 HELPER = Path(__file__).resolve().parent / "easyafk-accounts"
-REQUESTS = re.compile(r"list|add|(session|remove) [1-9][0-9]{0,18}")
+REQUESTS = re.compile(r"list|add|(session|remove|joined) [1-9][0-9]{0,18}|play [1-9][0-9]{0,18} [1-9][0-9]{0,18}")
 CLOSED = {"code": 1, "out": "", "err": "EasyAFK was closed on Windows."}
 STOP_SECONDS = 25
 

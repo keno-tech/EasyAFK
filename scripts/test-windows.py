@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dashboard"))
+import checks
 import saved_accounts
 import server
 
@@ -96,6 +97,25 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(process.communicate(timeout=10)[1].decode().strip(), text)
             self.assertEqual(process.returncode, code)
 
+    def test_security_check_goes_through_windows(self):
+        passed = []
+        security = checks.Checks(passed.append)
+        with patch.object(checks, "LOOK_EVERY", .05):
+            self.assertTrue(security.open("c1", "42", 777)["ok"])
+            play = self.request()
+            self.assertEqual(play["args"], ["play", "42", "777"])
+            self.answer(play)
+            for said in ("", "yes"):
+                look = self.request()
+                self.assertEqual(look["args"], ["joined", "42"])
+                self.assertEqual(passed, [])
+                self.answer(look, out=said)
+            for _ in range(100):
+                if passed:
+                    break
+                time.sleep(.05)
+        self.assertEqual((passed, security.status()["state"]), (["c1"], "passed"))
+
     def test_dashboard_sees_accounts_without_sessions(self):
         saved = saved_accounts.SavedAccounts()
         self.assertEqual(server.sys.platform, "linux")
@@ -105,7 +125,7 @@ class WindowsTests(unittest.TestCase):
             fleet.saved = saved
             with patch.object(saved, "accounts", return_value=[]):
                 listed = fleet.handle(dict(op="list"))
-        self.assertTrue(listed["canLaunch"] and listed["nativePrompt"] and listed["canSignIn"])
+        self.assertTrue(listed["canLaunch"] and listed["nativePrompt"] and listed["canSignIn"] and listed["canCheck"])
 
     def test_dashboard_reads_the_list_again_after_a_change(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -125,7 +145,8 @@ class WindowsTests(unittest.TestCase):
                     time.sleep(.05)
 
     def test_unexpected_requests_never_reach_windows(self):
-        for args in (["session", "0"], ["session", "1; id"], ["session"], ["put"], []):
+        for args in (["session", "0"], ["session", "1; id"], ["session"], ["put"], [],
+                     ["play", "1"], ["play", "1", "0"], ["play", "1", "2", "3"], ["joined"]):
             process = self.helper(*args)
             process.communicate(timeout=10)
             self.assertEqual(process.returncode, 1, args)

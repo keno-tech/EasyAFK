@@ -15,6 +15,7 @@ internal sealed class AccountRequests
     readonly Form window;
     readonly AccountStore store;
     readonly string browserFolder;
+    RobloxLog played; // Since Play was last pressed.
 
     public AccountRequests(Form window, AccountStore store, string browserFolder)
     {
@@ -48,7 +49,7 @@ internal sealed class AccountRequests
 
     async Task<string> Run(string[] args)
     {
-        long id = args.Length == 2 ? long.Parse(args[1]) : 0;
+        long id = args.Length > 1 ? long.Parse(args[1]) : 0;
         switch (args[0])
         {
             case "list":
@@ -56,7 +57,12 @@ internal sealed class AccountRequests
             case "add":
                 return new JavaScriptSerializer().Serialize(Summary(SignIn()));
             case "session":
-                return await Session(id);
+                return (await Current(id)).Session;
+            case "play":
+                await Play(await Current(id), long.Parse(args[2]));
+                return "";
+            case "joined":
+                return played != null && played.Joined(id) ? "yes" : "";
             case "remove":
                 store.Remove(new[] { id });
                 return "";
@@ -70,10 +76,16 @@ internal sealed class AccountRequests
         ["id"] = account.UserId.ToString(), ["name"] = account.Username, ["expired"] = account.Expired
     };
 
-    Account SignIn()
+    /// <summary>One window at a time, and the launcher has to be visible to show it.</summary>
+    void MakeRoom()
     {
         if (Application.OpenForms.Count > 1) throw new InvalidOperationException("Close the open EasyAFK window first.");
         if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+    }
+
+    Account SignIn()
+    {
+        MakeRoom();
         using (var form = new SignInForm(browserFolder))
         {
             form.ShowDialog(window);
@@ -84,8 +96,37 @@ internal sealed class AccountRequests
         }
     }
 
-    /// <summary>The current session of a saved account, checked with Roblox.</summary>
-    async Task<string> Session(long id)
+    /// <summary>Open a game's page signed in as the account. Its Play button starts the Roblox app.</summary>
+    async Task Play(Account account, long place)
+    {
+        MakeRoom();
+        PlayForm.RequireRoblox();
+        using (var form = new PlayForm(browserFolder, account, PlayForm.Game(place), link => {
+            played = new RobloxLog(RobloxLog.Folder);
+            PlayForm.StartRoblox(link);
+        }))
+        {
+            form.ShowDialog(window);
+            if (form.Error != null) throw form.Error;
+            if (!form.Played) throw new OperationCanceledException();
+            await Keep(form.Session, account);
+        }
+    }
+
+    /// <summary>Keep a session that Roblox replaced while the page was open, or the saved one stops working.</summary>
+    async Task Keep(string session, Account account)
+    {
+        if (string.IsNullOrEmpty(session) || session == account.Session) return;
+        try
+        {
+            var current = await RobloxSession.Identify(session);
+            if (current.UserId == account.UserId) store.Refresh(account, current);
+        }
+        catch (Exception e) when (e is SessionRejectedException || e is System.Net.Http.HttpRequestException || e is TaskCanceledException) { }
+    }
+
+    /// <summary>A saved account, checked with Roblox.</summary>
+    async Task<Account> Current(long id)
     {
         var saved = store.Items.FirstOrDefault(a => a.UserId == id) ?? throw new SessionRejectedException();
         try
@@ -93,7 +134,7 @@ internal sealed class AccountRequests
             var current = await RobloxSession.Identify(saved.Session);
             if (current.UserId != id) throw new InvalidOperationException("Roblox returned a different account.");
             store.Refresh(saved, current);
-            return current.Session;
+            return current;
         }
         catch (SessionRejectedException)
         {

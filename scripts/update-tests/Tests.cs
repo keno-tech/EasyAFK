@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 /// <summary>
-/// Tests windows/Updater.cs against a local server with a throwaway key.
+/// Tests windows/Updater.cs against a local server with a throwaway key, and windows/RobloxLog.cs.
 /// "live VERSION" instead downloads the published release and checks it with the real key.
 /// </summary>
 static class Tests
@@ -31,6 +31,7 @@ static class Tests
         if (args.FirstOrDefault() == "wait") { Thread.Sleep(20000); return 0; } // Plays the running app.
         if (args.FirstOrDefault() == "live") return Live(args[1]).GetAwaiter().GetResult();
         Run().GetAwaiter().GetResult();
+        ReadLogs();
         Console.WriteLine(failed == 0 ? "OK" : failed + " FAILED");
         return failed == 0 ? 0 : 1;
     }
@@ -128,6 +129,33 @@ static class Tests
             if (Path.DirectorySeparatorChar == '\\') await WhileRunning(at, exe, second);
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    static void ReadLogs()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "easyafk-log-" + Guid.NewGuid().ToString("N"));
+        Check(!new RobloxLog(folder).Joined(1), "no Roblox app means no joins");
+        Directory.CreateDirectory(folder);
+        try {
+            string first = Path.Combine(folder, "0.1_Player_a_last.log");
+            Func<long, string> line = user => "x [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:7, userid:" + user + ", universeid:9, \n";
+            File.WriteAllText(first, line(11));
+            var log = new RobloxLog(folder);
+            Check(!log.Joined(11), "earlier joins do not count");
+            using (var app = new StreamWriter(new FileStream(first, FileMode.Append, FileAccess.Write, FileShare.Read)) { AutoFlush = true }) {
+                app.Write("userid:33\n" + line(22));
+                Check(log.Joined(22) && !log.Joined(33), "a join is seen while the app has its log open");
+                string growing = line(1234);
+                int cut = growing.IndexOf("1234") + 2;
+                app.Write(growing.Substring(0, cut));
+                Check(!log.Joined(12), "half a line is not another account");
+                app.Write(growing.Substring(cut));
+                Check(log.Joined(1234) && log.Joined(22), "the whole line counts, and earlier ones still do");
+            }
+            File.WriteAllText(Path.Combine(folder, "0.1_Player_b_last.log"), line(44));
+            Check(log.Joined(44), "a new log is read too");
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     /// <summary>Windows only: replace a program that is running, as the app does with itself.</summary>

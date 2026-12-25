@@ -524,9 +524,7 @@ class Fleet:
                       "nativePrompt": can_launch, "canSignIn": bool(can_launch and saved_accounts.helper())}
             if result["canSignIn"]:
                 result.update(signin=self.saved.status(), accounts=self.saved.accounts(),
-                              accountsProblem=self.saved.problem)
-                if sys.platform == "darwin":  # Only the Mac app can open the Roblox app so far.
-                    result.update(canCheck=True, check=self.checks.status())
+                              accountsProblem=self.saved.problem, canCheck=True, check=self.checks.status())
             return result
         if body.get("op") == "check" and can_launch:
             return self.check(body)

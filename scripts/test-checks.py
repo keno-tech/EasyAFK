@@ -55,7 +55,7 @@ class CheckTests(LogTests):
         super().setUp()
         self.passed = []
         self.checks = checks.Checks(self.passed.append, self.folder)
-        for change in (patch.object(checks, "LOOK_EVERY", .02), patch.object(saved_accounts, "helper", self.helper)):
+        for change in (patch.object(checks, "LOOK_EVERY", .02), patch.object(checks.sys, "platform", "darwin"), patch.object(saved_accounts, "helper", self.helper)):
             change.start()
             self.addCleanup(change.stop)
         self.script("exit 0")
@@ -87,6 +87,17 @@ class CheckTests(LogTests):
         self.reach("passed")
         time.sleep(.05)
         self.assertEqual(self.passed, ["c1"])
+
+    def test_the_windows_app_reads_the_log_itself(self):
+        self.script('echo "$*" >> "${0%/*}/args"; [[ $1 != joined || ! -f "${0%/*}/in" ]] || echo yes')
+        with patch.object(checks.sys, "platform", "linux"):
+            self.checks.open("c1", "42", 777)
+        self.reach("app")
+        time.sleep(.2)
+        self.assertEqual(self.passed, [])
+        (self.folder / "in").touch()
+        self.reach("passed")
+        self.assertEqual((self.folder / "args").read_text().splitlines()[:2], ["play 42 777", "joined 42"])
 
     def test_one_window_at_a_time(self):
         self.script('while [[ ! -f "${0%/*}/go" ]]; do sleep .02; done')

@@ -2,7 +2,7 @@ name: windows
 
 on:
   push:
-    paths: ["windows/**", "dashboard/**", "scripts/update-tests/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "dashboard/**", "scripts/update-tests/**", "scripts/window-tests/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test the updater on .NET Framework
         run: dotnet run --project scripts/update-tests
+      - name: Test the security check window
+        run: dotnet run --project scripts/window-tests
       - name: Build
         run: dotnet build windows/EasyAFKSetup.csproj -c Release -nologo
       - name: Open the app

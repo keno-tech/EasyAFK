@@ -2,7 +2,8 @@
 """Pass one saved-account request from the dashboard to the Windows launcher.
 
 The Windows counterpart of the Mac app's helper, with the same commands and exit codes:
-list, add, session ID and remove ID. host.py relays it. Nothing is stored in Linux.
+list, add, session ID, play ID PLACE and remove ID. "joined ID" says "yes" once the account got into
+a game in the Roblox app, because its log is on Windows. host.py relays it. Nothing is stored in Linux.
 """
 import json
 import os

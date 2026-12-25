@@ -236,10 +236,10 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
 - When Roblox needs a **security check**, before the first game or later, the client
   stays open and the page lists the account at the top. There is no time limit, and
   other accounts can start meanwhile. EasyAFK never answers a check itself.
-  - On the Mac, choose **Open Roblox**. The game's page opens signed in as that
-    account. Press **Play** and complete the check in the Roblox app. When its log
-    (`~/Library/Logs/Roblox`) says the account got into the game, the waiting client
-    joins by itself. Close the Roblox app then, because an account can only be in one
+  - In the Mac and Windows apps, choose **Open Roblox**. The game's page opens signed
+    in as that account. Press **Play** and complete the check in the Roblox app. When
+    its log (`~/Library/Logs/Roblox` or `%LOCALAPPDATA%\Roblox\logs`) says the account
+    got into the game, the waiting client joins by itself. Close the Roblox app then, because an account can only be in one
     game. The app stays signed in as that account.
   - Otherwise join a game with that account in the Roblox app anywhere, complete the
     check, then choose **Join again**.
