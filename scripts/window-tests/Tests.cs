@@ -64,9 +64,11 @@ static class Tests
                     sent = c.Request.Headers["Cookie"];
                     c.Response.Headers.Add("Set-Cookie", ".ROBLOSECURITY=replaced; Path=/; HttpOnly");
                 }
-                // Leaving Roblox is refused, so the page is still there to press Play.
-                byte[] body = Encoding.UTF8.GetBytes("<title>game</title><script>location='http://localhost:1/away';setTimeout(()=>{let f=document.createElement('iframe');"
-                    + "f.src='roblox-player:1+cookie:'+document.cookie.includes('ROBLOSECURITY');document.body.append(f)},1500)</script><body>");
+                // Leaving Roblox is refused, so the page is still there to press Play. Leaving waits for the page to
+                // load, or that alone would stop it.
+                byte[] body = Encoding.UTF8.GetBytes("<title>game</title><body><script>onload=()=>setTimeout(()=>{location='http://localhost:1/away';"
+                    + "setTimeout(()=>{let f=document.createElement('iframe');f.src='roblox-player:1+cookie:'+document.cookie.includes('ROBLOSECURITY');"
+                    + "document.body.append(f)},1500)},300)</script>");
                 c.Response.ContentType = "text/html";
                 c.Response.OutputStream.Write(body, 0, body.Length);
                 c.Response.Close();
