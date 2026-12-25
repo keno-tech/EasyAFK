@@ -51,6 +51,19 @@ class LaunchTests(unittest.TestCase):
                     self.assertRaises(RuntimeError):
                 launch.prepare('image', state)
 
+    def test_a_reused_package_keeps_its_time(self):
+        # The unpacked files name the package they came from by its size and time. Roblox crashes if they do not match.
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = Path(tmp) / 'old', Path(tmp) / 'shared'
+            for folder in (old / 'install', old / 'assets', new):
+                folder.mkdir(parents=True)
+            package = old / 'install/base.apk'
+            package.write_text('package')
+            launch.os.utime(package, (1000000000, 1000000000))
+            copy = launch.REUSE.replace(launch.SEAL, '').replace('/old/', f'{old}/').replace('/shared/', f'{new}/')
+            launch.sp.run(['bash', '-euo', 'pipefail', '-c', copy], check=True)
+            self.assertEqual(int((new / 'install/base.apk').stat().st_mtime), 1000000000)
+
     def prepared(self, age, key='old', refresh=False):
         """Prepare with a fake Docker. Returns the script that filled the new install, its options and the state."""
         import json
@@ -67,6 +80,8 @@ class LaunchTests(unittest.TestCase):
         self.assertIn('tonic-install-' + 'a' * 32 + ':/old:ro', args)
         self.assertEqual((args[-1], state['created'], state['key']), (launch.REUSE, created, 'new'))
         self.assertNotIn('fetch-apk', launch.REUSE)
+        for script in (launch.REUSE, launch.INSTALL, launch.VERIFY):  # Neither made nor used with a wrong stamp.
+            self.assertIn(launch.STAMPED, script)
         # An old package, or one the user wants to replace, is downloaded again.
         for options in (dict(age=launch.MAX_AGE + 1), dict(age=3600, refresh=True)):
             args, state, created = self.prepared(**options)

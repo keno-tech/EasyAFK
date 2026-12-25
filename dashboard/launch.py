@@ -25,8 +25,11 @@ BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:10
         "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=4g,mode=1777", "-w", "/tmp", "-e", "HOME=/tmp"]
 DOWNLOAD_LIMIT = 1200  # Seconds. The package is about 240 MB, and connections can be slow.
 MAX_AGE = 86400  # Roblox updates often, so the package is downloaded again every day.
-SEAL = """
+# The unpacked files name the package they came from by its size and time. Roblox crashes at once if they do not match.
+STAMPED = """[ "$(cat /shared/assets/.from)" = "$(stat -c '%s %Y %n' /shared/install/base.apk)" ]"""
+SEAL = f"""
 test -d /shared/assets/content
+{STAMPED}
 cd /shared
 test -f install/base.apk
 test -f install/lib/*/libroblox.so
@@ -41,9 +44,9 @@ timeout {DOWNLOAD_LIMIT} /shared/runtime fetch-apk --dest /shared/install >fetch
 # Only EasyAFK changed. The package from the last download is still good.
 REUSE = """
 umask 077
-cp -r /old/install /old/assets /shared/
+cp -a /old/install /old/assets /shared/
 """ + SEAL
-VERIFY = 'cd /shared; sha256sum -c --quiet manifest >/dev/null; sha256sum manifest | cut -d" " -f1'
+VERIFY = STAMPED + '; cd /shared; sha256sum -c --quiet manifest >/dev/null; sha256sum manifest | cut -d" " -f1'
 
 
 def docker(*args, timeout=30):
