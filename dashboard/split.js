@@ -457,7 +457,7 @@ const paneSight = new IntersectionObserver((entries) => {
 function createPane(index) {
   const root = $('pane-template').content.firstElementChild.cloneNode(true);
   const part = (name) => root.querySelector(`[data-part=${name}]`);
-  const parts = Object.fromEntries(['head', 'art', 'name', 'state', 'clear', 'stage', 'image', 'text', 'empty', 'title', 'hint', 'cursor', 'input', 'rate', 'edge', 'grip']
+  const parts = Object.fromEntries(['head', 'art', 'name', 'state', 'doing', 'clear', 'stage', 'image', 'text', 'empty', 'title', 'hint', 'cursor', 'input', 'rate', 'edge', 'grip']
     .map((name) => [name, part(name)]));
   setText(part('number'), String(index + 1));
   parts.stage.setAttribute('aria-label', `Screen ${index + 1}`);
@@ -517,6 +517,7 @@ function renderPane(index) {
   view.name.title = client ? client.name : '';
   setText(view.state, status.text);
   view.state.dataset.tone = status.tone;
+  modes.draw(view.doing, client);
   view.clear.hidden = !client && state.panes.length === 1;
   const clearing = client ? `Take ${client.name} off this screen` : 'Remove this screen';
   view.clear.setAttribute('aria-label', clearing);

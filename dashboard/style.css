@@ -71,6 +71,10 @@ dd, .muted, .state, .account-place, .filters, input[type=number] { font-variant-
 .link[data-tone=bad]::before, .state[data-tone=bad]::before { background: var(--bad); }
 .state[data-tone=bad] { color: var(--bad); }
 .tag { padding: 1px 8px; border-radius: 5px; font-size: .8rem; font-weight: 650; background: #33305f; color: #d3cdff; }
+.tag[data-mode] { flex: none; white-space: nowrap; }
+.tag[data-mode=raid] { background: #4a2230; color: #ffb9c4; }
+.tag[data-mode=problem] { background: #4b3a14; color: #ffd98a; }
+.tag[data-mode=other] { background: var(--raised); color: var(--muted); }
 
 .art { display: block; flex: none; }
 .cover { display: block; width: 100%; height: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--raised); }
@@ -186,6 +190,10 @@ kbd { padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; 
 .tile-meta, .tile .state { font-size: .82rem; line-height: 1.5; }
 .tile-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
 .tile .state { max-width: 100%; overflow: hidden; }
+.tile-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tile-status .state { flex: 0 1 auto; min-width: 0; }
+/* The list is narrow there. An account with a tag is in its game anyway, so the dot is enough. */
+body[data-view=split] .tile-status .state:has(+ .tag:not([hidden])) { gap: 0; font-size: 0; }
 .tile-toggle, .tile-edit { position: absolute; right: 6px; top: calc(50% - 18px); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; background: none; border: 0; border-radius: 7px; color: var(--muted); }
 .tile-edit { display: none; }
 .tile-toggle:hover:not(:disabled), .tile-edit:hover { background: var(--raised); color: var(--text); }
@@ -352,6 +360,10 @@ body[data-dragging=true] .pane[data-over=true][data-filled=false] .stage { backg
 .preset[aria-pressed=true] .icon { color: var(--accent); }
 .preset strong, .preset small { display: block; line-height: 1.35; }
 .preset small { color: var(--muted); font-size: .85rem; }
+.raid-picks { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+.raid-picks label { font-size: .875rem; color: var(--muted); }
+.raid-picks select { width: 100%; min-height: 36px; padding: 0 8px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 7px; }
+.raid-status { font-size: .875rem; }
 .fps-row { display: grid; grid-template-columns: minmax(0, 1fr) 68px; align-items: center; gap: 4px 12px; }
 .fps-row label { grid-column: 1 / -1; font-size: .875rem; color: var(--muted); }
 input[type=range] { width: 100%; min-height: 32px; margin: 0; }

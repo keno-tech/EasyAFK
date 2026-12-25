@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
   <script src="split.js" defer></script>
+  <script src="modes.js" defer></script>
+  <script src="raids.js" defer></script>
 </head>
 <body data-view="overview">
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -78,6 +80,7 @@
                 <h2 id="focus-name">–</h2>
                 <span id="focus-demo" class="tag" hidden>Demo</span>
                 <span id="focus-state" class="state">–</span>
+                <span id="focus-mode" class="tag" hidden></span>
               </div>
               <p id="focus-game" class="muted"></p>
             </div>
@@ -130,6 +133,18 @@
               <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No preview · 1 FPS</small></span></button>
               <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Control · 60 FPS</small></span></button>
             </div>
+          </section>
+
+          <section id="raid-panel" class="panel" aria-labelledby="raid-title" hidden>
+            <h3 id="raid-title">Raid boss</h3>
+            <label class="button switch"><input type="checkbox" role="switch" id="raid-on" aria-describedby="raid-status"><i aria-hidden="true"></i>Always be in a raid</label>
+            <div class="raid-picks">
+              <label for="raid-boss">Boss</label>
+              <select id="raid-boss"><option value="arsenal-horror">Arsenal Horror</option><option value="siege-golem">Siege Golem</option><option value="twin-devils">Twin Devils</option></select>
+              <label for="raid-difficulty">Difficulty</label>
+              <select id="raid-difficulty"><option value="normal">Normal</option><option value="nightmare">Nightmare</option><option value="abyss">Abyss</option></select>
+            </div>
+            <p id="raid-status" class="raid-status muted" role="status"></p>
           </section>
 
           <form id="tune-form" class="panel">
@@ -185,6 +200,7 @@
             <span class="art" data-part="art"></span>
             <h3 data-part="name"></h3>
             <span class="state" data-part="state"></span>
+            <span class="tag" data-part="doing" hidden></span>
             <button type="button" class="button icon-only quiet" data-part="clear"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
           </div>
           <div class="stage" tabindex="0" role="application" data-part="stage">

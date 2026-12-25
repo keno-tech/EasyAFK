@@ -195,6 +195,30 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   only stay together if they start in the same spot with the same camera.
   The client in the main view runs at 60 FPS. The others run at 15 in groups
   of up to four, 8 in groups of up to eight and 5 beyond that.
+- **Tags** show what each account is doing in Anime Pixel Legends: **Raid boss**,
+  **Infinite**, or **Other mode** for a banner EasyAFK does not know. The game shows
+  this only in its picture, so EasyAFK looks at the banner at the top and the buttons
+  under it. That works in every language the game supports. Accounts on screen
+  are read as they play. An idle one draws for about 3 seconds, once every 15 minutes
+  or sooner if a menu was in the way. That needs this page open, and never happens
+  while you control an account. Point at a tag to see when it was last confirmed.
+- **Always be in a raid** keeps an account at one raid boss in Anime Pixel Legends. Open
+  the account, turn it on under **Raid boss** and pick the boss and difficulty. After a
+  disconnect the game puts an account in Infinite. EasyAFK then opens the game's own menu,
+  picks your boss, turns on Auto Raid and presses Play Solo. This also works with this page
+  closed, as long as EasyAFK itself runs. A new choice leaves the raid that is going on
+  once, without its drop, because EasyAFK cannot see which boss it is. It checks every 10
+  minutes and never touches an account while you use it or for 3 minutes after. It goes by
+  the colours, places and artwork in the menu, not by words, so the game may be in any
+  language. It leaves the offer to revive a fallen team for Robux alone. If the game
+  changes its menu, EasyAFK clicks nothing it does not recognise and the tag says **Raid
+  problem**. Point at it to see why. The choices are saved by account name in
+  `~/.config/easyafk/raids.json`.
+- **Player list and chat** of Roblox are closed soon after an account joins Anime Pixel
+  Legends. It has to be soon: a parked client is so slow that Roblox stops the scripts of
+  its own windows after some minutes ("Script timeout" in its log). They then stay as they
+  are until the next join, and an open list covers the button for a harder raid. With such
+  a stuck list, EasyAFK enters the raid at the difficulty it can reach and says so.
 - **Side by side** shows as many clients as you want and controls each one on its
   own. Drag running accounts from the list onto the screens, click them, or use
   **Add all running**. Click
@@ -304,6 +328,8 @@ capacity, cache integrity, join and hidden input tests, and
 `python3 -B scripts/test-budget.py` for parking and lost connections, and
 `python3 -B scripts/test-sync.py` for synced controls,
 `python3 -B scripts/test-watch.py` for the pictures of Side by side, and
+`python3 -B scripts/test-look.py` and `node --test scripts/test-modes.js` for the tags,
+`python3 -B scripts/test-raids.py` for keeping accounts in a raid, and
 `python3 -B scripts/test-rejoin.py` for rejoining, and
 `python3 -B scripts/test-checks.py` for security checks. On Linux,
 `python3 -B scripts/test-windows.py` covers the Windows app's saved accounts and shutdown.

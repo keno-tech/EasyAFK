@@ -44,6 +44,10 @@ const focusSurface = { node: stage, cursor: $('cursor') };
 let surface = focusSurface;
 // Side by side. split.js fills this in. Without it the other views still work.
 const split = { update() {}, makeDraggable() {} };
+// What each account is doing in its game. modes.js fills this in.
+const modes = { observe() {}, update() {}, draw(tag) { tag.hidden = true; } };
+// Keeping an account in a raid. raids.js fills this in.
+const raids = { render() {}, note: () => null };
 const tileViews = new Map();   // id -> tile elements
 const frames = new Map();      // id -> { src, at }
 const frameErrors = new Map(); // id -> { message, at }
@@ -93,7 +97,7 @@ async function api(body, options = {}) {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ...options,
   });
-  if (body.op === 'frame' && response.ok && response.headers.get('Content-Type')?.startsWith('image/')) {
+  if (['frame', 'look'].includes(body.op) && response.ok && response.headers.get('Content-Type')?.startsWith('image/')) {
     const image = await response.blob();
     const box = response.headers.get('X-Text-Box');
     if (box) image.textBox = JSON.parse(decodeURIComponent(box));
@@ -336,6 +340,7 @@ function acceptClients(clients) {
     for (const client of clients) if (!known.has(client.id)) state.syncOff.add(client.id);
   }
   split.update();
+  modes.update();
   // Focus needs a client. Later arrivals never pull the user out of the roster.
   if (!clients.length) state.view = 'overview';
   else if (firstLoad) state.view = 'focus';
@@ -776,6 +781,7 @@ function keepFrame(id, blob, order) {
   if (frames.has(id)) URL.revokeObjectURL(frames.get(id).src);
   frames.set(id, { src: URL.createObjectURL(blob), blob, order, at: Date.now() });
   frameErrors.delete(id);
+  modes.observe(id, blob);
 }
 
 function drawFrame(id) {
@@ -1275,9 +1281,12 @@ function createTile(id) {
   const body = element('span', 'tile-body');
   const name = element('span', 'tile-name');
   const status = element('span', 'state');
+  const doing = element('span', 'tag');
+  const line = element('span', 'tile-status');
+  line.append(status, doing);
   const meta = element('span', 'tile-meta');
   const usage = element('span', 'tile-meta');
-  body.append(name, status, meta, usage);
+  body.append(name, line, meta, usage);
   main.append(shot, body);
   main.addEventListener('click', () => selectClient(id));
   const toggle = element('button', 'tile-toggle');
@@ -1299,7 +1308,7 @@ function createTile(id) {
   root.append(main, edit, toggle);
   split.makeDraggable(root, () => id);
   tileObserver.observe(root);
-  return { root, main, image, pattern, note, art, edit, name, status, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
+  return { root, main, image, pattern, note, art, edit, name, status, doing, meta, usage, toggle, use: icon.firstChild, shownAt: 0 };
 }
 
 function renderTiles() {
@@ -1336,10 +1345,11 @@ function createFollower(id) {
   check.type = 'checkbox';
   check.addEventListener('change', () => setSynced(id, check.checked));
   const name = element('strong');
+  const doing = element('span', 'tag');
   const status = element('small');
-  pick.append(check, name, status);
+  pick.append(check, name, doing, status);
   root.append(shot, pick);
-  return { root, shot, image, note, check, name, status };
+  return { root, shot, image, note, check, name, doing, status };
 }
 
 function renderFollower(client) {
@@ -1355,6 +1365,7 @@ function renderFollower(client) {
   setText(view.note, client.demo ? 'Demo signal' : 'No picture yet');
   setText(view.name, client.name);
   view.name.title = client.name;
+  modes.draw(view.doing, client);
   view.shot.setAttribute('aria-label', `Steer from ${client.name}`);
   view.shot.title = `Steer from ${client.name}`;
   view.check.checked = ready && !state.syncOff.has(client.id);
@@ -1433,6 +1444,7 @@ function renderTile(client) {
   view.edit.setAttribute('aria-label', `Edit ${client.name}`);
   setText(view.status, controlled ? (isSynced(client.id) ? 'Synced' : 'You have control') : clientStatus(client).text);
   view.status.dataset.tone = controlled ? 'wait' : clientStatus(client).tone;
+  modes.draw(view.doing, client);
   const mode = rendering ? 'Render' : 'Minimal';
   const seen = frame && (!rendering || failure) ? `, frame ${formatTime(frame.at)}` : '';
   setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${client.parked ? ', parked' : ''}${seen}` : 'Waiting for status');
@@ -1536,6 +1548,8 @@ function renderPanels(client) {
   const status = clientStatus(client);
   setText($('focus-state'), status.text);
   $('focus-state').dataset.tone = status.tone;
+  modes.draw($('focus-mode'), client);
+  raids.render(client);
   $('focus-rejoin').hidden = !canRejoin(client);
   $('focus-rejoin').disabled = working;
   setText($('focus-rejoin'), needsCheck(client) ? 'Join again' : 'Rejoin game');

@@ -18,6 +18,7 @@ from urllib.parse import quote
 import budget
 import checks
 import lane
+import raids
 import supervisor
 import watch
 import profile_lock
@@ -38,6 +39,11 @@ SYNC_WAIT = 0.05
 TUNE_WAIT = 10  # Under the browser's own limit, so it always learns which clients changed.
 SETTLE_WAIT = 3
 STOP_GRACE = 20  # Seconds for a client to leave its game before Docker stops it.
+# What an idle client is doing shows only in its picture. It draws for a moment, behind everybody else.
+SAVER = {"op": "set_tuning", "mode": "minimal", "fps": 1}
+LOOK = {"op": "set_tuning", "mode": "cpu-render", "fps": 4, "background": True}
+LOOK_WAITS = (2.5, 1, 1)  # Seconds until the picture shows the game as it is now, and before asking a slow client again.
+PICTURES = ("frame", "screenshot")
 INPUTS = ("send_key", "send_mouse", "send_text")
 MODIFIERS = 1 | 0x100000  # Android's Shift and Caps Lock.
 MAX_TEXT = 2000  # Bytes of UTF-8 in one message.
@@ -48,7 +54,8 @@ WATCH_GAP = 1 / 60  # Seconds between two pictures of one client. Its own pace c
 WATCH_RETRY = 1
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript")}
+          "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript"),
+          "/modes.js": ("modes.js", "text/javascript"), "/raids.js": ("raids.js", "text/javascript")}
 
 
 def docker(*args, timeout=10):
@@ -151,7 +158,7 @@ class Bridge:
                 data = p.stdout.read(length)
                 if len(data) != length:
                     raise ValueError
-                frame = Frame.read(data) if cmd["op"] == "frame" else None
+                frame = Frame.read(data) if cmd["op"] in PICTURES else None
                 if frame:
                     return frame
                 return json.loads(data)
@@ -174,6 +181,7 @@ class Worker:
         self.lane = lane.Lane(self.call)
         self.last = {}
         self.background = False  # On screen, but somebody controls another client.
+        self.looking = None  # The settings to go back to, while it draws a picture that nobody asked to see.
         self.meter_lock = threading.Lock()
         self.seen = (float("-inf"), {})
 
@@ -185,7 +193,7 @@ class Worker:
                 bridge.close()
 
     def call(self, cmd):
-        if cmd["op"] == "frame":
+        if cmd["op"] in PICTURES:
             return next((b for b in self.frames if not b.lock.locked()), self.frames[0]).call(cmd)
         return self.control.call(cmd)
 
@@ -202,6 +210,7 @@ class Worker:
 
     def tune(self, cmd):
         with self.tune_lock:
+            self.looking = None  # Somebody chose a setting, so the look must not undo it.
             if cmd["mode"] == "minimal":
                 self.lane.settle(SETTLE_WAIT)
             return self.apply(cmd)
@@ -218,6 +227,52 @@ class Worker:
         if cmd["mode"] == "minimal" and result.get("ok") and self.last.get("state") == "in_game":
             self.start_parking()
         return result
+
+    def begin_look(self, calm_fps=0):
+        """Start drawing, unless somebody uses this client. A preview of up to calm_fps is fine. It still counts as idle. Always call end_look() after."""
+        client = self.recent(supervisor.EVERY)
+        with self.tune_lock:
+            # The last settings are newer: somebody may have picked it up since the status arrived.
+            idle = all(seen.get("mode") == "minimal" or seen.get("mode") and (seen.get("fps") or 0) <= calm_fps
+                       for seen in (client, self.last))
+            if self.demo or self.looking or client.get("state") != "in_game" or not idle:
+                return {"error": "This client is not idle in a game."}
+            self.looking = dict(SAVER, mode=self.last["mode"], fps=self.last["fps"], background=self.background)
+            result = self.apply(LOOK)
+            if "error" in result:
+                self.stop_looking()
+            return result
+
+    def look(self):
+        """One picture of an idle client. It goes back to idle, unless somebody picks it up meanwhile."""
+        result = self.begin_look()
+        if "error" in result:
+            return result
+        try:
+            for wait_s in LOOK_WAITS:
+                time.sleep(wait_s)
+                result = self.call({"op": "frame"}) if self.looking else {"error": "Somebody picked it up."}
+                if isinstance(result, bytes) or not self.looking:
+                    break
+            return result
+        finally:
+            self.end_look()
+
+    def hurry(self, fps):
+        """Draw faster during a look, so that every click is noticed."""
+        with self.tune_lock:
+            if self.looking:
+                self.apply(dict(LOOK, fps=fps))
+
+    def stop_looking(self):
+        if "error" in self.apply(self.looking):
+            self.apply(self.looking)  # Left drawing, it would use processor time that nobody asked for.
+        self.looking = None
+
+    def end_look(self):
+        with self.tune_lock:
+            if self.looking:
+                self.stop_looking()
 
     def start_parking(self):
         self.cancel.set()  # An older squeeze must not outlive its only way to be stopped.
@@ -249,7 +304,11 @@ class Worker:
             data = dict(data, state="connection_lost")
         if self.place and not data.get("place_id"):
             data = dict(data, place_id=self.place)
-        return dict(data, id=self.id, name=self.name, demo=self.demo, background=self.background)
+        looking = self.looking
+        if looking:
+            data = dict(data, mode=looking["mode"], fps=looking["fps"], parked=looking["mode"] == "minimal")
+        return dict(data, id=self.id, name=self.name, demo=self.demo,
+                    background=looking["background"] if looking else self.background)
 
     def recent(self, age):
         """The last status if it is fresh enough, so an open page does not double the work."""
@@ -366,15 +425,42 @@ class Fleet:
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=10)
         self.serial = 0
+        self.look_lock = threading.Lock()
         self.scan_pool = ThreadPoolExecutor(max_workers=1)
         self.scan = None
         self.last_scan = 0.0
         self.supervisor = supervisor.Supervisor(self.snapshot)
         self.checks = checks.Checks(self.passed)
+        self.raids = raids.Keeper(self.calm, self.look_lock)
 
     def listed(self, worker):
-        client, plan = worker.status(), self.supervisor.summary(worker.id)
-        return dict(client, rejoin=plan) if plan else client
+        return self.described(worker, worker.status())
+
+    def described(self, worker, client):
+        extra = {"rejoin": self.supervisor.summary(worker.id), "raid": self.raids.summary(worker)}
+        return {**client, **{key: value for key, value in extra.items() if value}}
+
+    def calm(self):
+        """Every client with its status, for work that nobody waits for."""
+        return [(worker, self.described(worker, worker.recent(supervisor.EVERY))) for worker in self.snapshot()]
+
+    def raid(self, body):
+        """Always keep an account in a raid. Without a boss it is left alone again."""
+        with self.lock:
+            worker = self.workers.get(body.get("id"))
+        choice = {key: body.get(key) for key in ("boss", "difficulty")}
+        off = set(body) == {"op", "id"}
+        if not off and (set(body) != {"op", "id", "boss", "difficulty"} or not raids.valid(choice)):
+            raise ValueError
+        if worker is None or worker.demo:
+            return {"error": "Select a connected client."}
+        if not re.fullmatch(PROFILE, worker.name):
+            return {"error": "This client has no account name, so its raid cannot be saved."}
+        try:
+            self.raids.choose(worker, None if off else choice)
+        except OSError:
+            return {"error": "Unable to save the raid. Check that your disk is not full."}
+        return {"ok": True}
 
     def snapshot(self):
         # Refresh container membership asynchronously while the UI is active.
@@ -483,6 +569,21 @@ class Fleet:
         for thread in followers:
             thread.join()
 
+    def look(self, body):
+        """Show what an idle client is doing. One at a time, because drawing needs the processor."""
+        if set(body) != {"op", "id"}:
+            raise ValueError
+        with self.lock:
+            worker = self.workers.get(body["id"])
+        if worker is None or self.supervisor.summary(worker.id):
+            return {"error": "Select a connected client."}
+        if not self.look_lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            return worker.look()
+        finally:
+            self.look_lock.release()
+
     def rejoin(self, body):
         with self.lock:
             worker = self.workers.get(body.get("id"))
@@ -530,6 +631,10 @@ class Fleet:
             return self.check(body)
         if body.get("op") == "rejoin":
             return self.rejoin(body)
+        if body.get("op") == "look":
+            return self.look(body)
+        if body.get("op") == "raid":
+            return self.raid(body)
         cmd = command(body)
         if "ids" in body:
             return self.together(cmd, body)
@@ -540,6 +645,7 @@ class Fleet:
         if cmd["op"] == "set_tuning":
             return worker.tune(cmd)
         if cmd["op"] == "shutdown" and not worker.demo:
+            worker.looking = None  # Going back to idle would slow it down while it leaves.
             worker.restore()  # A throttled client cannot leave the game in time.
         if cmd["op"] in INPUTS:
             return worker.lane.push(cmd).result()
@@ -653,16 +759,19 @@ def main():
         for index in range(args.demo):
             demos.append(demo_worker(index))
         server.fleet.supervisor.start()
+        server.fleet.raids.start()
         print("Dashboard ready at http://" + server.host, flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        server.fleet.raids.close()
         server.fleet.supervisor.close()
         server.fleet.scan_pool.shutdown()
         server.fleet.pool.shutdown()
         for worker in server.fleet.workers.values():
+            worker.end_look()
             worker.close()
         if demos:
             running = set(docker("ps", "-q", "--no-trunc").splitlines())
