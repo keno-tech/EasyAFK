@@ -68,6 +68,8 @@ class Supervisor:
                 plan = self.launch(worker, plan, client["state"])
             elif action == "check":
                 plan = self.check(worker, plan)
+            elif action == "ask":
+                plan = rejoin.refused(plan, client.get("place_id"), worker.why() or {}, self.clock())
             elif action == "park":
                 self.shrink(worker)
             elif self.grown(worker, client):

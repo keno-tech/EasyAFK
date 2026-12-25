@@ -28,11 +28,8 @@ const paneIds = () => state.panes.filter(Boolean);
 const paneClient = (index) => findClient(state.panes[index]);
 const steeredPane = (index) => Boolean(state.control) && state.control.id === state.panes[index];
 
-/** Two screens both run at full speed. With more, the steered one does and the rest share what is left. */
-function paneSettings(id) {
-  const count = paneIds().length;
-  return count <= 2 || state.control?.id === id ? MANUAL : followSettings(count);
-}
+/** Every screen runs at full speed. When the processor is full, the steered one goes first. */
+const paneSettings = (id) => (state.control?.id === id ? MANUAL : BESIDE);
 
 /* ---------- Which client is on which screen ---------- */
 
@@ -124,7 +121,7 @@ function openPanes() {
 
 /* ---------- Rendering or resting ---------- */
 
-/** Start the clients that wait for it, and give every screen the pace that fits their number. */
+/** Start the clients that wait for it, and let the steered one go first. */
 async function wakePanes() {
   watchPanes();
   // Changing the pace of a client whose start is still queued would call off that start. The next list update does it.
@@ -206,11 +203,22 @@ async function receiveFrames(ids, mine) {
     const id = new TextDecoder().decode(head.subarray(0, 64));
     const image = await take(new DataView(head.buffer).getUint32(64));
     if (mine !== watching) break;
+    if (!arrived.size) requestAnimationFrame(showArrived);
+    arrived.set(id, image);
+  }
+  return response.status;
+}
+
+const arrived = new Map(); // id -> its newest picture. The ones it replaces before the browser draws are never seen.
+
+function showArrived() {
+  const pictures = [...arrived];
+  arrived.clear();
+  for (const [id, image] of pictures) {
     if (image.length) keepFrame(id, new Blob([image], { type: image[0] === PNG_START ? 'image/png' : 'image/jpeg' }), ++frameOrder);
     else frameErrors.set(id, { message: 'The client did not send one.', at: Date.now() });
     drawFrame(id);
   }
-  return response.status;
 }
 
 /** Returns take(count), which waits for that many bytes. */
@@ -260,7 +268,7 @@ function claimPane(index) {
     state.lastInput = '';
     state.selectedId = client.id; // Focus opens on the client used last.
     state.draftDirty = false;
-    wakePanes(); // This one speeds up, and the last one makes room for it.
+    wakePanes(); // This one goes first from now on, and the last one no longer does.
   }
   target.node.focus({ preventScroll: true });
   wakeFocusLoop();

@@ -205,9 +205,10 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   and leaves the screens running. Drag the corner or right edge of a screen to resize it.
   Smaller screens pack beside larger ones. **Size** changes all of them, **Fit** makes
   them equal again and double-clicking a corner resets one. The browser remembers the
-  accounts and sizes by label. Two screens run at up to 60 FPS. With more, the one you
-  control does and the others run at 15 for up to four, 8 for up to eight and 5 beyond
-  that. Every client on a screen uses its full memory, about 800 MiB, until it returns to Saver.
+  accounts and sizes by label. Every screen runs at up to 60 FPS. When the processor is
+  full, the one you control goes first and the others share what is left, so more screens
+  mean fewer pictures on each. Without a graphics card, expect all cores to be busy while
+  this view is open. Every client on a screen uses its full memory, about 800 MiB, until it returns to Saver.
   Leaving the view, hiding the tab or removing a screen returns its client to Saver.
 - Manual previews request up to 60 JPEG frames per second, bounded by the
   target and capture time. Input uses a separate connection. The backing
@@ -232,6 +233,10 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
 - It does not retry when Roblox **needs a security check**, or when Roblox or the
   game ended the session on purpose, such as a kick, a ban or the account being
   used elsewhere. The client's page says which. **Rejoin game** there tries again.
+- When Roblox needs a **security check**, before the first game or later, the client
+  stays open and the page lists the account at the top. Join a game with that account
+  in the Roblox app, complete the check, then choose **Join again**. There is no time
+  limit, and other accounts can start meanwhile. EasyAFK never answers a check itself.
 - Linux cgroup v2 supplies whole-container RAM, working set (RAM less
   inactive file cache) and CPU use relative to one core. The first CPU
   sample needs two polls. Process RSS can count shared mappings. Do not

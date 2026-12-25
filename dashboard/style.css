@@ -88,6 +88,10 @@ dd, .muted, .state, .account-place, .filters, input[type=number] { font-variant-
 .totals dd { font-weight: 650; }
 .actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .banner { padding: 10px 24px; background: #43202c; color: #ffd9db; }
+.checks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 10px 24px; background: var(--raised); }
+.checks[hidden] { display: none; }
+.checks p { flex: 1 1 340px; margin: 0; }
+.checks-list { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Shell: a roster rail beside Focus, or the roster on its own */
 .workspace { display: grid; grid-template-columns: clamp(340px, 25vw, 390px) minmax(0, 1fr); }

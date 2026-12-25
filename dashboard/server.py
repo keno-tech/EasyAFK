@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import itertools
 import json
 import os
 from pathlib import Path
@@ -42,7 +43,7 @@ MAX_TEXT = 2000  # Bytes of UTF-8 in one message.
 # A live view asks for the next frame while the last one is still on its way.
 FRAME_STREAMS = 2
 # Side by side gets the pictures of all screens that are not steered over one connection.
-WATCH_GAP = 1 / 15  # Seconds between two pictures of one client. Its own pace can be slower.
+WATCH_GAP = 1 / 60  # Seconds between two pictures of one client. Its own pace can be slower.
 WATCH_RETRY = 1
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
@@ -89,9 +90,9 @@ def command(body):
     if op == "shutdown":
         return {"op": op}
     if op == "tune":
-        mode, fps = body.get("mode"), body.get("fps")
-        if mode in ("minimal", "cpu-render") and type(fps) is int and 1 <= fps <= 60:
-            return {"op": "set_tuning", "mode": mode, "fps": fps}
+        mode, fps, background = body.get("mode"), body.get("fps"), body.get("background", False)
+        if mode in ("minimal", "cpu-render") and type(fps) is int and 1 <= fps <= 60 and type(background) is bool:
+            return {"op": "set_tuning", "mode": mode, "fps": fps, "background": background}
     if op == "send_key":
         key, down, held = body.get("evdev_code"), body.get("down"), body.get("modifiers", 0)
         if (type(key) is int and 1 <= key <= 767 and type(down) is bool
@@ -159,8 +160,9 @@ class Bridge:
 
 
 class Worker:
-    def __init__(self, cid, name, demo, endpoint=""):
+    def __init__(self, cid, name, demo, endpoint="", place=None):
         self.id, self.name, self.demo = cid, name, demo
+        self.place = place  # The game it was started for. The client only knows the one it is in.
         self.meter = watch.Meter(endpoint, cid)
         self.budget_lock = threading.Lock()
         self.tune_lock = threading.Lock()
@@ -170,6 +172,7 @@ class Worker:
         self.frames = [Bridge(cid) for _ in range(FRAME_STREAMS)]  # Each starts when first needed.
         self.lane = lane.Lane(self.call)
         self.last = {}
+        self.background = False  # On screen, but somebody controls another client.
         self.meter_lock = threading.Lock()
         self.seen = (float("-inf"), {})
 
@@ -203,9 +206,11 @@ class Worker:
             return self.apply(cmd)
 
     def apply(self, cmd):
+        self.background = cmd.get("background", False)
+        cmd = {key: cmd[key] for key in ("op", "mode", "fps")}  # The client has no use for the rest.
         if self.demo:
             return self.call(cmd)
-        self.restore(budget.priority(cmd["mode"], cmd["fps"]))
+        self.restore(budget.priority(cmd["mode"], cmd["fps"], self.background))
         result = self.call(cmd)
         if result.get("ok") and self.last:
             self.last = dict(self.last, mode=cmd["mode"], fps=cmd["fps"])
@@ -227,7 +232,7 @@ class Worker:
             if self.last.get("mode") == "minimal":
                 self.start_parking()
             else:
-                self.restore(budget.priority(self.last.get("mode"), self.last.get("fps") or 0))
+                self.restore(budget.priority(self.last.get("mode"), self.last.get("fps") or 0, self.background))
 
     def why(self):
         """What ended the last game, or None if the client cannot say."""
@@ -241,7 +246,9 @@ class Worker:
     def shown(self, data):
         if data.get("state") == "in_game" and data.get("quiet_s", 0) >= LOST_AFTER:
             data = dict(data, state="connection_lost")
-        return dict(data, id=self.id, name=self.name, demo=self.demo)
+        if self.place and not data.get("place_id"):
+            data = dict(data, place_id=self.place)
+        return dict(data, id=self.id, name=self.name, demo=self.demo, background=self.background)
 
     def recent(self, age):
         """The last status if it is fresh enough, so an open page does not double the work."""
@@ -386,11 +393,12 @@ class Fleet:
 
     def discover(self):
         lines = docker("ps", "--no-trunc", "--filter", "label=" + LABEL,
-                       "--format", '{{.ID}} {{.Label "tonic.dashboard"}} {{.Label "tonic.account"}}').splitlines()
+                       "--format", '{{.ID}} {{.Label "tonic.dashboard"}} {{.Label "tonic.place"}} {{.Label "tonic.account"}}').splitlines()
         active = {}
         for row in reversed(lines):
             cid, _, tag = row.partition(" ")
             tag, _, alias = tag.partition(" ")
+            place, _, alias = alias.partition(" ")
             if not re.fullmatch("[0-9a-f]{64}", cid) or tag not in ("local", "demo"):
                 continue
             if self.demos:
@@ -402,7 +410,8 @@ class Fleet:
             if worker is None:
                 self.serial += 1
                 name = alias if re.fullmatch(PROFILE, alias) else f"Client {self.serial:02}"
-                worker = Worker(cid, name, tag == "demo", self.endpoint)
+                worker = Worker(cid, name, tag == "demo", self.endpoint,
+                                int(place) if re.fullmatch("[1-9][0-9]{0,18}", place) else None)
             active[cid] = worker
         # Input must never wait on Docker discovery or departed workers.
         with self.lock:
@@ -436,6 +445,7 @@ class Fleet:
     def watch(self, body, send):
         """Pass on the pictures of several clients, each at its own pace, until send() fails or all are gone."""
         gone, turn = threading.Event(), threading.Lock()
+        order, newest = itertools.count(1), {}  # The latest request whose picture was sent, for each client
 
         def picture(worker):
             # In Saver there is nothing to see, and asking costs a parked client its little processor time.
@@ -449,18 +459,23 @@ class Fleet:
 
         def follow(cid):
             while not gone.is_set() and (worker := self.workers.get(cid)):
-                asked = time.monotonic()
+                asked, number = time.monotonic(), next(order)
                 image = picture(worker)
                 with turn:
                     if gone.is_set():  # Nothing may follow a picture that was cut short.
                         return
+                    if number < newest.get(cid, 0):  # A newer one overtook it.
+                        continue
+                    newest[cid] = number
                     try:
                         send(cid.encode() + len(image).to_bytes(4, "big") + image)
                     except OSError:  # The page left or stopped reading.
                         return gone.set()
-                gone.wait(max(0, (WATCH_GAP if image else WATCH_RETRY) - (time.monotonic() - asked)))
+                gone.wait(max(0, (WATCH_GAP * FRAME_STREAMS if image else WATCH_RETRY) - (time.monotonic() - asked)))
 
-        followers = [threading.Thread(target=follow, args=(cid,), daemon=True) for cid in body["ids"]]
+        # Like a live view, each client is asked for its next picture while the last one is still on its way.
+        followers = [threading.Thread(target=follow, args=(cid,), daemon=True)
+                     for cid in body["ids"] for _ in range(FRAME_STREAMS)]
         for thread in followers:
             thread.start()
         for thread in followers:

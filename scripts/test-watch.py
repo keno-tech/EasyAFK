@@ -65,7 +65,7 @@ class WatchTests(unittest.TestCase):
     def test_a_slow_client_does_not_hold_up_the_others(self):
         _, reply = self.ask({"op": "watch", "ids": [A, B]})
         self.assertEqual(reply.status, 200)
-        got = [self.read(reply) for _ in range(16)]
+        got = [self.read(reply) for _ in range(60)]
         self.assertGreater([cid for cid, _ in got].count(A), 8)
         self.assertEqual({cid for cid, _ in got}, {A, B})
         self.assertTrue(all(data == JPEG + cid[:1].encode() * 9 for cid, data in got))
@@ -75,7 +75,30 @@ class WatchTests(unittest.TestCase):
         started = time.monotonic()
         for _ in range(11):
             self.read(reply)
-        self.assertGreater(time.monotonic() - started, 10 * server.WATCH_GAP * .9)
+        self.assertGreater(time.monotonic() - started, 8 * server.WATCH_GAP * .9)  # The first two come at once.
+
+    def test_a_fast_client_shows_more_than_one_request_at_a_time_can(self):
+        self.fast.delay = .05
+        _, reply = self.ask({"op": "watch", "ids": [A]})
+        started = time.monotonic()
+        for _ in range(20):
+            self.read(reply)
+        self.assertLess(time.monotonic() - started, 20 * .05 * .8)
+
+    def test_an_older_picture_never_follows_a_newer_one(self):
+        lock, asked = threading.Lock(), []
+
+        def late(cmd):
+            with lock:
+                asked.append(1)
+                turn = len(asked)
+            time.sleep(.06 if turn % 2 else .01)  # Every other picture takes longer to arrive.
+            return server.Frame(JPEG + turn.to_bytes(4, "big"))
+
+        with patch.object(self.fast, "call", late):
+            _, reply = self.ask({"op": "watch", "ids": [A]})
+            turns = [int.from_bytes(self.read(reply)[1][3:], "big") for _ in range(15)]
+        self.assertEqual(turns, sorted(turns))
 
     def test_it_stops_asking_when_the_page_leaves(self):
         link, reply = self.ask({"op": "watch", "ids": [A]})

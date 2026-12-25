@@ -143,28 +143,37 @@ def serve():
         sys.stdout.buffer.write(len(payload).to_bytes(4, "big") + payload)
 
 
-def await_join(place):
-    deadline = time.monotonic() + 150
-    while time.monotonic() < deadline:
+JOIN_LIMIT = 150
+CHECK_GRACE = 8  # Seconds after a refused join, in case the client still gets in.
+
+
+def await_join(place, patient=False):
+    """Wait for the game. A patient wait has no limit: somebody is completing a security check."""
+    started, refused = time.monotonic(), None
+    while patient or time.monotonic() - started < JOIN_LIMIT:
         try:
             c = request({"op": "status"})
             if c.get("state") == "in_game":
-                if c.get("place_id") != place:
+                if c.get("place_id") != place and not patient:
                     return "other"
                 if c.get("mode") == "cpu-render" and c.get("fps") == 5:
                     if not request({"op": "set_tuning", "mode": "minimal", "fps": 1}).get("ok"):
                         return "tuning"
                 return "joined"
+            if not patient:
+                refused = (refused or time.monotonic()) if why()["challenges"] else None
+                if refused and time.monotonic() - refused >= CHECK_GRACE:
+                    return "check"
         except (OSError, ValueError, KeyError):
             pass
-        time.sleep(1)
+        time.sleep(3 if patient else 1)
     return "timeout"
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["status"]:
         print(json.dumps(request({"op": "status"})))
-    elif len(sys.argv) == 2:
-        print(await_join(int(sys.argv[1])))
+    elif len(sys.argv) > 1:
+        print(await_join(int(sys.argv[1]), patient=sys.argv[2:] == ["patient"]))
     else:
         serve()

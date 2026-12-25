@@ -26,6 +26,8 @@ pub enum Event {
         port: u16,
     },
     Left,
+    /// The engine answers a `Game.launch` itself.
+    LaunchStarted,
     SettingsRefreshed,
     Disconnected(String),
 }
@@ -33,6 +35,9 @@ pub enum Event {
 pub fn parse_line(line: &str) -> Option<Event> {
     if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") {
         return Some(Event::Left);
+    }
+    if line.contains("[FLog::NativeDM]") && line.contains("experience-launch request") {
+        return Some(Event::LaunchStarted);
     }
     if line.contains("[FLog::DynamicFastVariableReloader]")
         && (line.contains("finished flag fetch") || line.contains("Skipping flag cache write"))
@@ -266,7 +271,9 @@ fn activity_change(event: &Event) -> ActivityChange {
         Event::Joining { place_id, .. } => ActivityChange::Activity("joining", Some(*place_id)),
         Event::Left => ActivityChange::Activity("idle", None),
         Event::Disconnected(_) => ActivityChange::State("disconnected"),
-        Event::Server { .. } | Event::SettingsRefreshed => ActivityChange::None,
+        Event::Server { .. } | Event::LaunchStarted | Event::SettingsRefreshed => {
+            ActivityChange::None
+        }
     }
 }
 
@@ -282,6 +289,7 @@ pub fn poll() {
                 println!("[game] settings refresh observed");
                 crate::flag_reapply::note_engine_refresh();
             }
+            Event::LaunchStarted => crate::game_launch::note_engine_start(),
             Event::Joined {
                 place_id,
                 universe_id,
@@ -332,6 +340,14 @@ mod tests {
          UDMUX Address = 128.116.51.33, Port = 50363 | RCC Server Address = 10.60.2.168, Port = 50363";
     const LEAVE: &str =
         "2026-08-31T03:14:53.310Z,194.310760,bd3bd6c0,6 [FLog::SingleSurfaceApp] leaveUGCGameInternal";
+
+    #[test]
+    fn the_engine_answering_a_launch_is_noticed() {
+        let line = "2026-12-25T05:05:24.005Z,4.005000,55e2ed40,6,Info [FLog::NativeDM] \
+             (messageBus callback): ... experience-launch request.";
+        assert_eq!(parse_line(line), Some(Event::LaunchStarted));
+        assert_eq!(activity_change(&Event::LaunchStarted), ActivityChange::None);
+    }
 
     #[test]
     fn a_join_yields_every_id_on_the_line() {

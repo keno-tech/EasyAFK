@@ -23,10 +23,9 @@ STATE = Path.home() / ".cache" / "tonic-dashboard"
 BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
         "--security-opt=no-new-privileges", "--ulimit", "core=0", "--log-driver", "none",
         "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=4g,mode=1777", "-w", "/tmp", "-e", "HOME=/tmp"]
-INSTALL = """
-umask 077
-export TONIC_PREPARE_ASSETS=/shared/assets
-timeout 300 /shared/runtime fetch-apk --dest /shared/install >fetch.log 2>&1
+DOWNLOAD_LIMIT = 1200  # Seconds. The package is about 240 MB, and connections can be slow.
+MAX_AGE = 86400  # Roblox updates often, so the package is downloaded again every day.
+SEAL = """
 test -d /shared/assets/content
 cd /shared
 test -f install/base.apk
@@ -34,6 +33,17 @@ test -f install/lib/*/libroblox.so
 find runtime assets install -type f -print0 | sort -z | xargs -0 sha256sum > manifest
 sha256sum manifest | cut -d' ' -f1
 """
+INSTALL = f"""
+umask 077
+export TONIC_PREPARE_ASSETS=/shared/assets
+timeout {DOWNLOAD_LIMIT} /shared/runtime fetch-apk --dest /shared/install >fetch.log 2>&1
+""" + SEAL
+# Only EasyAFK changed. The package from the last download is still good.
+REUSE = """
+umask 077
+cp -r /old/install /old/assets /shared/
+""" + SEAL
+VERIFY = 'cd /shared; sha256sum -c --quiet manifest >/dev/null; sha256sum manifest | cut -d" " -f1'
 
 
 def docker(*args, timeout=30):
@@ -60,25 +70,32 @@ def fingerprint(image):
     return digest.hexdigest()
 
 
+def current(image, state):
+    """The last install, if it is from today and still exactly as it was made."""
+    if not state.exists():
+        return None
+    meta = json.loads(state.read_text())
+    if not 0 <= time.time() - meta['created'] < MAX_AGE:
+        return None
+    if not re.fullmatch('tonic-install-[a-f0-9]{32}', meta['volume']):
+        raise ValueError("invalid volume")
+    try:
+        digest = docker("run", *BASE, "--network", "none", "--mount",
+                        f"type=volume,src={meta['volume']},dst=/shared,readonly", image,
+                        "bash", "-euo", "pipefail", "-c", VERIFY)
+    except sp.CalledProcessError:
+        return None
+    return meta if digest == meta['digest'] else None
+
+
 def prepare(image, state, refresh=False):
     key = fingerprint(image)
-    if state.exists() and not refresh:
-        meta = json.loads(state.read_text())
-        if meta['key'] == key and 0 <= time.time() - meta['created'] < 86400:
-            volume = meta['volume']
-            if not re.fullmatch('tonic-install-[a-f0-9]{32}', volume):
-                raise ValueError("invalid volume")
-            verify = 'cd /shared; sha256sum -c --quiet manifest >/dev/null; sha256sum manifest | cut -d" " -f1'
-            try:
-                digest = docker("run", *BASE, "--network", "none", "--mount",
-                                f"type=volume,src={volume},dst=/shared,readonly", image,
-                                "bash", "-euo", "pipefail", "-c", verify)
-                if digest == meta['digest']:
-                    print("Verified cached runtime, APK and assets.", flush=True)
-                    return volume
-            except sp.CalledProcessError:
-                pass
-    print("Preparing shared runtime and signed APK from APKPure…", flush=True)
+    last = None if refresh else current(image, state)
+    if last and last['key'] == key:
+        print("Verified cached runtime, APK and assets.", flush=True)
+        return last['volume']
+    print("Preparing the changed runtime…" if last else
+          "Preparing shared runtime and signed APK from APKPure…", flush=True)
     sp.run(["./scripts/offline", "smoke"], check=True, stdout=sp.DEVNULL)
     volume = 'tonic-install-' + uuid.uuid4().hex
     docker("volume", "create", "--label", "tonic.install=local", volume)
@@ -86,13 +103,15 @@ def prepare(image, state, refresh=False):
         docker("run", "--rm", "--network", "none", "-v", "tonic-dev-cache:/cache:ro",
                "-v", volume + ":/shared", image, "sh", "-ec",
                "chown 1000:1000 /shared; install -m 0555 /cache/target/debug/tonic-runtime /shared/runtime")
-        digest = docker("run", *BASE, "-v", volume + ":/shared", image,
-                        "bash", "-euo", "pipefail", "-c", INSTALL, timeout=330)
+        source = ["--network", "none", "-v", last['volume'] + ":/old:ro"] if last else []
+        digest = docker("run", *BASE, *source, "-v", volume + ":/shared", image,
+                        "bash", "-euo", "pipefail", "-c", REUSE if last else INSTALL, timeout=DOWNLOAD_LIMIT + 60)
         if not re.fullmatch('[0-9a-f]{64}', digest):
             raise ValueError("missing manifest")
         old = json.loads(state.read_text()) if state.exists() else {}
         tmp = state.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(volume=volume, digest=digest, created=time.time(), key=key)))
+        tmp.write_text(json.dumps(dict(volume=volume, digest=digest, key=key,
+                                       created=last['created'] if last else time.time())))
         tmp.replace(state)
     except BaseException:
         sp.run(["docker", "volume", "rm", volume], capture_output=True)
@@ -286,6 +305,27 @@ def park(name):
         print("Could not read this client's status. It keeps its full budget.", flush=True)
 
 
+def entered(result, place):
+    if result == 'other':
+        raise SystemExit("Entered a different place. Session stopped.")
+    if result == 'tuning':
+        raise SystemExit("Could not activate Saver. Session stopped.")
+    if result != 'joined':
+        raise SystemExit("Requested place unconfirmed. Session stopped.")
+    print(f"Joined {place}. Keep this terminal open. Ctrl-C stops the client.", flush=True)
+
+
+def after_check(name, place):
+    """Keep the client open while its user completes a security check. The dashboard asks it to join again."""
+    print("Roblox wants a security check for this account. Complete it in the Roblox app, "
+          "then choose the account in the dashboard. It stays open until then.", flush=True)
+    try:
+        result = docker("exec", name, "python3", "-I", "-c", PROBE, place, "patient", timeout=None)
+    except sp.CalledProcessError:
+        return  # It was shut down instead.
+    entered(result, place)
+
+
 def launch(image, state, place, *, dialog=False, account=None):
     name = 'tonic-live-' + uuid.uuid4().hex
     proc = None
@@ -306,6 +346,7 @@ def launch(image, state, place, *, dialog=False, account=None):
             capacity(image)
             cmd = ["docker", "run", *BASE, "--name", name, "--label", "tonic.dashboard=local",
                    "--label", "tonic.account=" + os.getenv("TONIC_ACCOUNT_LABEL", ""),
+                   "--label", "tonic.place=" + place,
                    "--memory=2g", "--memory-swap=2g", "--mount",
                    f"type=volume,src={volume},dst=/shared,readonly", "-v", "/var/tmp",
                    "-e", "MALLOC_ARENA_MAX=2", "-e", "MALLOC_TRIM_THRESHOLD_=131072", *graphics(),
@@ -322,15 +363,13 @@ def launch(image, state, place, *, dialog=False, account=None):
                     break
                 time.sleep(.2)
             result = docker("exec", name, "python3", "-I", "-c", PROBE, place, timeout=175)
-            if result == 'other':
-                raise SystemExit("Entered a different place. Session stopped.")
-            if result == 'tuning':
-                raise SystemExit("Could not activate Saver. Session stopped.")
-            if result != 'joined':
-                raise SystemExit("Requested place unconfirmed. Session stopped.")
-            print(f"Joined {place}. Keep this terminal open. Ctrl-C stops the client.", flush=True)
-            # Keep peak allocation windows apart, even when the join marker comes early.
-            time.sleep(10)
+            if result != 'check':
+                entered(result, place)
+                # Keep peak allocation windows apart, even when the join marker comes early.
+                time.sleep(10)
+        # Other accounts can start meanwhile. A check can take its user minutes.
+        if result == 'check':
+            after_check(name, place)
         try:
             proc.wait(timeout=15)
         except sp.TimeoutExpired:

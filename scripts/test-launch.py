@@ -8,6 +8,7 @@ import tempfile
 import termios
 import threading
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
@@ -50,6 +51,29 @@ class LaunchTests(unittest.TestCase):
                     self.assertRaises(RuntimeError):
                 launch.prepare('image', state)
 
+    def prepared(self, age, key='old', refresh=False):
+        """Prepare with a fake Docker. Returns the script that filled the new install, its options and the state."""
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            state, created = Path(tmp) / 'state', launch.time.time() - age
+            state.write_text(json.dumps(dict(key=key, created=created, volume='tonic-install-' + 'a' * 32, digest='b' * 64)))
+            with patch.object(launch, 'fingerprint', return_value='new'), patch.object(launch.sp, 'run'), \
+                    patch('builtins.print'), patch.object(launch, 'docker', return_value='b' * 64) as docker:
+                launch.prepare('image', state, refresh)
+            return docker.call_args.args, json.loads(state.read_text()), created
+
+    def test_a_changed_runtime_keeps_the_package_of_today(self):
+        args, state, created = self.prepared(age=3600)
+        self.assertIn('tonic-install-' + 'a' * 32 + ':/old:ro', args)
+        self.assertEqual((args[-1], state['created'], state['key']), (launch.REUSE, created, 'new'))
+        self.assertNotIn('fetch-apk', launch.REUSE)
+        # An old package, or one the user wants to replace, is downloaded again.
+        for options in (dict(age=launch.MAX_AGE + 1), dict(age=3600, refresh=True)):
+            args, state, created = self.prepared(**options)
+            self.assertEqual(args[-1], launch.INSTALL)
+            self.assertNotIn(':/old:ro', ' '.join(args))
+            self.assertGreater(state['created'], created)
+
     def test_join_does_not_override_manual_or_other_place(self):
         for place, fps, outcome in [(456, 5, 'other'), (123, 15, 'joined'), (123, 5, 'joined')]:
             c = dict(state='in_game', place_id=place, mode='cpu-render', fps=fps)
@@ -59,6 +83,62 @@ class LaunchTests(unittest.TestCase):
                     call.assert_called_with({'op': 'set_tuning', 'mode': 'minimal', 'fps': 1})
                 else:
                     self.assertEqual(call.call_count, 1)
+
+    def awaiting(self, replies, refusals, **options):
+        """Run await_join with one status reply and one count of refused joins per second."""
+        clock = iter(range(1000))
+        with patch.object(bridge, 'request', side_effect=replies), patch.object(bridge.time, 'sleep'), \
+                patch.object(bridge, 'why', side_effect=[{'challenges': n} for n in refusals]), \
+                patch.object(bridge.time, 'monotonic', side_effect=lambda: next(clock)):
+            return bridge.await_join(123, **options)
+
+    def test_a_security_check_ends_the_wait_early(self):
+        lobby, game = dict(state='running'), dict(state='in_game', place_id=123, mode='cpu-render', fps=60)
+        self.assertEqual(self.awaiting([lobby] * 90, [0, 0] + [1] * 88), 'check')
+        # It got in after all, or Roblox accepted a second try.
+        self.assertEqual(self.awaiting([lobby] * 2 + [game], [1] * 2), 'joined')
+        self.assertEqual(self.awaiting([lobby] * 200, [0] * 200), 'timeout')
+        # Somebody completes the check. That has no time limit, and they may pick another game.
+        self.assertEqual(self.awaiting([lobby] * 500 + [game], [], patient=True), 'joined')
+        self.assertEqual(self.awaiting([dict(game, place_id=9)], [], patient=True), 'joined')
+
+    def launched(self, results):
+        """Launch with a fake Docker. Returns whether others could start while each probe ran, and the client."""
+        import json
+        free, client = [], unittest.mock.MagicMock()
+        client.poll.side_effect = lambda: 0 if client.wait.called else None
+        client.wait.return_value = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / 'state'
+            state.write_text(json.dumps({'volume': 'v'}))
+
+            def docker(*args, **_):
+                if args[0] != 'exec':
+                    return 'running'
+                with state.with_suffix('.lock').open('a') as lock:
+                    try:
+                        launch.fcntl.flock(lock, launch.fcntl.LOCK_EX | launch.fcntl.LOCK_NB)
+                        free.append(True)
+                    except BlockingIOError:
+                        free.append(False)
+                result = results.pop(0)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+            with patch.object(launch, 'docker', docker), patch.object(launch, 'capacity'), \
+                    patch.object(launch, 'prepare', return_value='v'), patch.object(launch.time, 'sleep'), \
+                    patch.object(launch, 'read_session', return_value='s'), patch.object(launch, 'graphics', return_value=[]), \
+                    patch.object(launch.sp, 'Popen', return_value=client) as popen, patch('builtins.print'):
+                launch.launch('image', state, '123')
+        self.assertIn('tonic.place=123', popen.call_args.args[0])
+        return free
+
+    def test_other_accounts_can_start_during_a_check(self):
+        self.assertEqual(self.launched(['joined']), [False])
+        self.assertEqual(self.launched(['check', 'joined']), [False, True])
+        # Shut down instead of completing the check.
+        self.assertEqual(self.launched(['check', launch.sp.CalledProcessError(1, 'docker')]), [False, True])
 
     def test_graphics_card_is_used_only_when_windows_offers_one(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(launch, 'WSL_DRIVERS', Path(tmp)), \

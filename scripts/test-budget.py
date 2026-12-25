@@ -213,6 +213,25 @@ class WorkerTests(unittest.TestCase):
                 worker.tune({'op': 'set_tuning', 'mode': 'cpu-render', 'fps': fps})
         self.assertEqual([c.args[-1] for c in apply.call_args_list], [budget.STEERED, budget.BACKGROUND])
 
+    def test_a_fast_client_in_the_background_lets_the_controlled_one_go_first(self):
+        worker = self.worker(**self.REPLY)
+        fast = {'op': 'tune', 'mode': 'cpu-render', 'fps': 60}
+        with patch.object(budget, 'apply') as apply, patch.object(worker, 'call', return_value={'ok': True}) as call:
+            shown = []
+            for body in (dict(fast, background=True), fast):
+                worker.tune(server.command(body))
+                shown.append(worker.shown({})['background'])
+            worker.last = {'state': 'in_game', 'mode': 'cpu-render', 'fps': 60}
+            worker.tune(server.command(dict(fast, background=True)))
+            worker.repark()  # A rejoin must not lose it.
+        self.assertEqual(shown, [True, False])
+        self.assertEqual([c.args[-1] for c in apply.call_args_list],
+                         [budget.BACKGROUND, budget.STEERED, budget.BACKGROUND, budget.BACKGROUND])
+        for sent in call.call_args_list:  # Clients refuse settings they do not know.
+            self.assertEqual(sent.args[0], {'op': 'set_tuning', 'mode': 'cpu-render', 'fps': 60})
+        with self.assertRaises(ValueError):
+            server.command(dict(fast, background=1))
+
     def test_saver_parks_only_a_live_client_in_game(self):
         for demo, state, expected in ((False, 'in_game', 1), (False, 'starting', 0), (True, 'in_game', 0)):
             worker = self.worker(demo, state=state, swap_free_kib=8 * GIB)

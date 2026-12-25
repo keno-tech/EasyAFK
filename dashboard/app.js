@@ -13,7 +13,8 @@ const WHEEL_STEP = 40;
 const FEATURED_GAMES = 8;
 const VIEWPORT = Object.freeze({ width: 1280, height: 720 });
 const SAVER = Object.freeze({ mode: 'minimal', fps: 1 });
-const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 60 });
+const MANUAL = Object.freeze({ mode: 'cpu-render', fps: 60, background: false });
+const BESIDE = Object.freeze({ ...MANUAL, background: true }); // As fast, but the controlled client goes first.
 const FOLLOW = Object.freeze({ mode: 'cpu-render', fps: 15 });
 const PREVIEW = Object.freeze({ mode: 'cpu-render', fps: 5 });
 const SYNC_FRAME_MS = 1000; // The accounts following along. The one being steered updates much faster.
@@ -111,7 +112,9 @@ const selected = () => findClient(state.selectedId);
 const isRendering = (client) => client.mode === 'cpu-render';
 /** Side by side keeps every client on its screens rendering, also the ones that are not steered. */
 const onPane = (id) => state.view === 'split' && !document.hidden && state.panes.includes(id);
-const matches = (client, preset) => client.mode === preset.mode && client.fps === preset.fps;
+/** A server from before background was added never reports it, so then it counts as equal. */
+const matches = (client, preset) => client.mode === preset.mode && client.fps === preset.fps
+  && (client.background === undefined || client.background === Boolean(preset.background));
 const inputLive = () => Boolean(state.control) && document.activeElement === surface.node
   && document.hasFocus() && !document.hidden;
 
@@ -189,6 +192,7 @@ function clientStatus(client) {
   return { text: plan.wait_s ? `Rejoining in ${wait}` : 'Waiting to rejoin', tone: 'wait' };
 }
 
+const needsCheck = (client) => client.rejoin?.reason === 'security';
 const canRejoin = (client) => !client.demo && Boolean(client.place_id) && client.rejoin?.phase !== 'trying'
   && (Boolean(client.rejoin) || ['idle', 'disconnected', 'connection_lost'].includes(client.state));
 
@@ -383,20 +387,20 @@ function runQueued(ids) {
   }
 }
 
-async function tuneNow(ids, { mode, fps }) {
+async function tuneNow(ids, { mode, fps, background = false }) {
   if (!ids.length) return [];
   const names = (list) => list.map((id) => findClient(id)?.name || 'Client').join(', ');
   for (const id of ids) {
     busy.add(id);
-    changing.set(id, { mode, fps });
+    changing.set(id, { mode, fps, background });
   }
   render();
   try {
     if (mode === 'minimal') await inputsSent(); // Keys are let go of before a client slows down.
-    const { failed } = await api({ op: 'tune', ids, mode, fps });
+    const { failed } = await api({ op: 'tune', ids, mode, fps, background });
     const changed = ids.filter((id) => !failed.includes(id));
     for (const id of changed) {
-      patchClient(id, { mode, fps });
+      patchClient(id, { mode, fps, background });
       frameErrors.delete(id);
     }
     if (failed.length) toast(`${names(failed)}: could not change settings. Try again.`, 'bad');
@@ -579,7 +583,7 @@ function lead(id) {
   // The one on screen runs smoothly. The one it replaces drops to the pace of the rest.
   const pace = followSettings(1 + others.length);
   const faster = others.filter((item) => heading(item)?.fps > pace.fps);
-  if (heading(id).fps < MANUAL.fps) tuneAll([id], MANUAL);
+  if (!matches(heading(id), MANUAL)) tuneAll([id], MANUAL);
   if (faster.length) tuneAll(faster, pace);
   stage.focus({ preventScroll: true });
   wakeFocusLoop();
@@ -780,29 +784,40 @@ function drawFrame(id) {
   else renderFollower(client);
 }
 
-/** Draws frames on a canvas. They are decoded off the main thread, so a fast view never blocks input. */
+/**
+ * Draws frames on a canvas. They are decoded off the main thread, so a fast view never blocks input. One at a time:
+ * if the browser cannot keep up, frames are left out instead of piling up and arriving late.
+ */
 function createPainter(canvas) {
-  let picture = { id: null, asked: 0, shown: 0, times: [] }; // Orders of the newest frame decoded and drawn
+  const blank = (id) => ({ id, asked: 0, next: null, decoding: false, times: [] }); // asked is the order of the newest frame
+  let picture = blank(null);
   let rate = { at: 0, text: '' };
   return {
     async paint(id, frame) {
-      if (picture.id !== id) picture = { id, asked: 0, shown: 0, times: [] };
+      if (picture.id !== id) picture = blank(id);
       const mine = picture;
       if (frame.order <= mine.asked) return;
       mine.asked = frame.order;
-      try {
-        const bitmap = await createImageBitmap(frame.blob);
-        if (mine !== picture || frame.order < mine.shown) return bitmap.close();
-        mine.shown = frame.order;
-        // The drawing itself never changes the canvas's own shape.
-        if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
-        if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
-        canvas.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
-        const now = performance.now();
-        mine.times = [...mine.times.filter((at) => now - at < 1000), now];
-      } catch {
-        // A damaged frame. The next one replaces it.
+      mine.next = frame;
+      if (mine.decoding) return;
+      mine.decoding = true;
+      while (mine === picture && mine.next) {
+        const { blob } = mine.next;
+        mine.next = null;
+        try {
+          const bitmap = await createImageBitmap(blob);
+          if (mine !== picture) return bitmap.close();
+          // The drawing itself never changes the canvas's own shape.
+          if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
+          if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
+          canvas.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
+          const now = performance.now();
+          mine.times = [...mine.times.filter((at) => now - at < 1000), now];
+        } catch {
+          // A damaged frame. The next one replaces it.
+        }
       }
+      mine.decoding = false;
     },
     /** Frames shown per second. Changes once a second, so it stays readable. */
     rate() {
@@ -892,6 +907,31 @@ const tileObserver = new IntersectionObserver((entries) => {
 
 /* ---------- Rendering ---------- */
 
+/** Accounts Roblox wants a security check for. They stay open, so nothing has to be started again. */
+function renderChecks() {
+  const waiting = state.clients.filter(needsCheck);
+  $('checks').hidden = !waiting.length;
+  if (!waiting.length) return;
+  const one = waiting.length === 1;
+  setText($('checks-title'), one ? `${waiting[0].name} needs a Roblox security check.` : `${waiting.length} accounts need a Roblox security check.`);
+  setText($('checks-text'), `Join a game with ${one ? 'it' : 'each one'} in the Roblox app and complete the check. Then join again here.`);
+  const list = $('checks-list');
+  const shown = new Map([...list.children].map((button) => [button.dataset.id, button]));
+  waiting.forEach((client, index) => {
+    const button = shown.get(client.id) || element('button', 'button');
+    if (!shown.has(client.id)) {
+      button.type = 'button';
+      button.dataset.id = client.id;
+      button.addEventListener('click', () => rejoinClient(client.id));
+    }
+    shown.delete(client.id);
+    setText(button, `Join again: ${client.name}`);
+    button.disabled = busy.has(client.id);
+    if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
+  });
+  for (const button of shown.values()) button.remove();
+}
+
 function render() {
   const { clients } = state;
   const client = selected();
@@ -911,6 +951,7 @@ function render() {
       button.title = client ? '' : 'Start a client to use this view';
     }
   }
+  renderChecks();
   renderTiles();
   renderSync();
   renderRoster();
@@ -1443,6 +1484,7 @@ function renderPanels(client) {
   $('focus-state').dataset.tone = status.tone;
   $('focus-rejoin').hidden = !canRejoin(client);
   $('focus-rejoin').disabled = working;
+  setText($('focus-rejoin'), needsCheck(client) ? 'Join again' : 'Rejoin game');
   const group = state.control ? state.control.ids.length : 1 + syncTargets().length;
   const everyone = group === state.clients.filter(canSync).length ? 'all ' : '';
   setText($('control-label'), state.taking ? 'Getting ready…' : group > 1 ? `${state.control ? 'Release' : 'Control'} ${everyone}${group}` : state.control ? 'Release control' : 'Take control');
@@ -1762,8 +1804,9 @@ $('focus-preview').addEventListener('click', () => {
   const client = selected();
   if (client && !state.control) applySettings(client.id, isRendering(client) ? SAVER : PREVIEW);
 });
-$('focus-rejoin').addEventListener('click', async () => {
-  const client = selected();
+$('focus-rejoin').addEventListener('click', () => { if (selected()) rejoinClient(selected().id); });
+async function rejoinClient(id) {
+  const client = findClient(id);
   if (!client || busy.has(client.id)) return;
   busy.add(client.id);
   render();
@@ -1777,7 +1820,7 @@ $('focus-rejoin').addEventListener('click', async () => {
     runQueued([client.id]);
     render();
   }
-});
+}
 $('focus-edit').addEventListener('click', () => {
   const profile = selected() && profileFor(selected());
   if (profile) editProfile(profile.name);

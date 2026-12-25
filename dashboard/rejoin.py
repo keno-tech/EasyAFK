@@ -2,7 +2,8 @@
 
 A plan starts once a client has been seen in a game, and only for that place. It
 never retries when Roblox wants a security check, or when Roblox or the game ended
-the session on purpose (kicked, banned, signed in elsewhere).
+the session on purpose (kicked, banned, signed in elsewhere). A check can also come
+before the first game. Then the plan only says so, until the user asks to join again.
 """
 from dataclasses import dataclass, replace
 
@@ -42,19 +43,23 @@ def move(plan, phase, now, **changes):
 
 
 def observe(plan, client, now):
-    """Return the next plan and what to do: None, "launch", "check" or "park"."""
+    """Return the next plan and what to do: None, "launch", "check", "ask" or "park"."""
     state, quiet = client.get("state"), client.get("quiet_s", 0)
     if state in BUSY:
         return plan, None
     if state == "in_game" and not quiet:
         place = client.get("place_id") or plan.place
         return in_game(replace(plan, place=place, played=True, asked=False), now)
-    if plan.place is None or plan.phase == "stopped":
+    if plan.phase == "stopped":
         return plan, None
+    if plan.place is None:
+        waiting = client.get("place_id") and not client.get("parked") and state in (*LEFT, "disconnected")
+        return plan, "ask" if waiting else None
     if plan.phase == "trying":
         waited = now - plan.since
         failed = waited >= JOIN_LIMIT or waited >= JOIN_GRACE and state not in (*JOINING, "in_game")
-        return plan, "check" if failed else None
+        # The client can keep saying it is joining after Roblox refused.
+        return plan, "check" if failed else "ask" if waited >= JOIN_GRACE else None
     if plan.phase != "lost":
         return dropped(plan, now), None
     return lost(plan, state, now)
@@ -108,10 +113,16 @@ def launched(plan, why, now):
                 challenges=why.get("challenges", 0))
 
 
-def failed(plan, why, now):
+def refused(plan, place, why, now):
+    """Stop if Roblox wants a security check since the last try. Otherwise nothing changes."""
     if why.get("challenges", 0) > plan.challenges:
-        return move(plan, "stopped", now, reason="security")
-    return dropped(plan, now)
+        return move(plan, "stopped", now, place=plan.place or place, reason="security")
+    return plan
+
+
+def failed(plan, why, now):
+    after = refused(plan, plan.place, why, now)
+    return dropped(plan, now) if after is plan else after
 
 
 def requested(plan, client, now):

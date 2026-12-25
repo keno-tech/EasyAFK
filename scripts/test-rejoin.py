@@ -43,11 +43,21 @@ class PlanTests(unittest.TestCase):
 
     def test_a_client_never_seen_in_game_is_left_to_its_launcher(self):
         for client in (LOST, DROPPED, IDLE, JOINING):
-            self.assertEqual(self.after((0, client), (500, client))[1], [None, None])
+            self.assertLessEqual(set(self.after((0, client), (500, client))[1]), {None, "ask"})
+
+    def test_a_check_before_the_first_game_is_noticed(self):
+        for client, action in ((IDLE, "ask"), (dict(IDLE, state="running"), "ask"), (JOINING, None),
+                               (dict(IDLE, place_id=None), None), (dict(IDLE, parked=True), None)):
+            self.assertEqual(self.after((0, client))[1], [action], client)
+        plan = rejoin.refused(rejoin.Plan(), PLACE, {"challenges": 1}, 10)
+        self.assertEqual((plan.phase, plan.reason, plan.place), ("stopped", "security", PLACE))
+        self.assertEqual(self.after((9999, IDLE), plan=plan)[1], [None])
+        self.assertEqual(self.after((9999, IN_GAME), plan=plan)[0].phase, "joined")
+        self.assertEqual(rejoin.refused(rejoin.Plan(), PLACE, {}, 10), rejoin.Plan())
 
     def test_leaving_through_the_menu_is_respected(self):
         plan, actions = self.after((0, IN_GAME), (5, IDLE), (5 + rejoin.LEFT_AFTER, IDLE), (900, IDLE))
-        self.assertEqual(set(actions), {None})
+        self.assertEqual(actions, [None, None, None, "ask"])
         self.assertIsNone(plan.place)
 
     def test_a_teleport_is_not_a_disconnect(self):
@@ -77,7 +87,8 @@ class PlanTests(unittest.TestCase):
     def test_a_refused_join_is_noticed_quickly_and_a_slow_one_gets_time(self):
         self.assertEqual(self.after((100 + rejoin.JOIN_GRACE - 1, IDLE), plan=self.tried())[1], [None])
         self.assertEqual(self.after((100 + rejoin.JOIN_GRACE, IDLE), plan=self.tried())[1], ["check"])
-        self.assertEqual(self.after((100 + rejoin.JOIN_LIMIT - 1, JOINING), plan=self.tried())[1], [None])
+        self.assertEqual(self.after((100 + rejoin.JOIN_GRACE - 1, JOINING), plan=self.tried())[1], [None])
+        self.assertEqual(self.after((100 + rejoin.JOIN_LIMIT - 1, JOINING), plan=self.tried())[1], ["ask"])
         self.assertEqual(self.after((100 + rejoin.JOIN_LIMIT, JOINING), plan=self.tried())[1], ["check"])
 
     def test_a_security_check_stops_at_once(self):
@@ -111,7 +122,7 @@ class PlanTests(unittest.TestCase):
 
     def test_leaving_soon_after_a_rejoin_is_respected(self):
         plan, actions = self.after((200, IDLE), (200 + rejoin.LEFT_AFTER, IDLE), (9999, IDLE), plan=self.rejoined())
-        self.assertEqual((set(actions), plan.place), ({None}, None))
+        self.assertEqual((actions, plan.place), ([None, None, "ask"], None))
 
     def test_a_game_that_keeps_dropping_the_client_is_not_rejoined_forever(self):
         plan, now, launches = rejoin.Plan(place=PLACE), 0, 0
@@ -244,6 +255,35 @@ class SupervisorTests(unittest.TestCase):
         boss.tick()
         self.assertEqual(worker.joined, [PLACE])
 
+    def test_a_check_waits_for_the_user_and_can_be_needed_again(self):
+        worker = FakeWorker(why={"code": None, "challenges": 1})
+        worker.client = dict(IDLE, state="running")
+        boss = self.supervise(worker)
+        for _ in range(5):
+            boss.tick()
+            self.now += 600
+        self.assertEqual((worker.joined, boss.summary("a")["reason"]), ([], "security"))
+        boss.request(worker, worker.client)
+        boss.tick()
+        self.assertEqual((worker.joined, boss.summary("a")["phase"]), ([PLACE], "trying"))
+        # Refused once more, while the client still says it is joining.
+        worker.client, worker.reason = JOINING, {"code": None, "challenges": 2}
+        self.now += rejoin.JOIN_GRACE
+        boss.tick()
+        self.assertEqual(boss.summary("a")["reason"], "security")
+        boss.request(worker, worker.client)
+        boss.tick()
+        worker.client = IN_GAME
+        boss.tick()
+        self.assertEqual((len(worker.joined), boss.summary("a")), (2, None))
+
+    def test_a_silent_client_is_not_accused_of_anything(self):
+        worker = FakeWorker()
+        worker.client, worker.reason = IDLE, None
+        boss = self.supervise(worker)
+        boss.tick()
+        self.assertIsNone(boss.summary("a"))
+
     def test_demo_clients_are_ignored(self):
         worker = FakeWorker(demo=True)
         self.lose(self.supervise(worker), worker)
@@ -329,6 +369,21 @@ class WorkerTests(unittest.TestCase):
             worker.parking.join(5)
         self.assertTrue(older.is_set())
         self.assertFalse(worker.cancel.is_set())
+
+    def test_the_game_it_was_started_for_is_known_before_it_is_in_one(self):
+        worker = server.Worker("a" * 64, "Client 01", False, place=PLACE)
+        self.assertEqual(worker.shown({"state": "running", "place_id": None})["place_id"], PLACE)
+        self.assertEqual(worker.shown({"state": "in_game", "place_id": 7})["place_id"], 7)
+        self.assertNotIn("place_id", self.worker().shown({"state": "running"}))
+
+    def test_labels_are_read_with_and_without_a_place(self):
+        rows = f'{"a" * 64} local 123 Barry\n{"b" * 64} local  Older\n{"c" * 64} demo  '
+        fleet = server.Fleet([])
+        self.addCleanup(fleet.pool.shutdown)
+        self.addCleanup(fleet.scan_pool.shutdown)
+        with patch.object(server, "docker", return_value=rows):
+            found = {w.name: w.place for w in fleet.discover()}
+        self.assertEqual(found, {"Barry": 123, "Older": None})
 
     def test_a_recent_status_is_reused(self):
         worker = self.worker()

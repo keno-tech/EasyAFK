@@ -3,8 +3,13 @@
 //!
 //! Adapted from Cordial's `game_launch.rs` (GPL-3.0-or-later). Tonic boots the
 //! app shell through the app bridge rather than Roblox's Java
-//! `ActivityNativeMain`, so the Rust subscriber is armed by default; the engine
-//! does not answer `Game.launch` itself on this bring-up.
+//! `ActivityNativeMain`, so the Rust subscriber is armed by default.
+//!
+//! **Current engines answer `Game.launch` themselves**, and then a call from here
+//! is a second join. It drops the connection the first one just made, or the
+//! screen of a security check, and Roblox lets the account wait for a server. So
+//! a launch waits here for the engine's own log line about it, and only one the
+//! engine leaves unanswered is started from here.
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::{Mutex, OnceLock};
@@ -87,6 +92,62 @@ impl LeaveState {
         self.handled = true;
         true
     }
+}
+
+/// How long the engine gets to show that it answers a launch itself. It logs that
+/// at once, but its log can reach the file a little later.
+const ENGINE_ANSWER: Duration = Duration::from_secs(3);
+
+/// When the engine last said it is starting a launch itself.
+static ENGINE_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// When [`tick`] first saw the queued launch, even if it could not start yet.
+static WAITING_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The engine's log says it answers a `Game.launch` itself.
+pub(crate) fn note_engine_start() {
+    *ENGINE_STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Starter {
+    Engine,
+    Tonic,
+    Undecided,
+}
+
+/// Who starts a launch that has waited since `since`. The engine can log its
+/// answer just before the launch is seen here, so a recent one counts too.
+fn starter(engine: Option<Instant>, since: Instant, now: Instant) -> Starter {
+    if engine.is_some_and(|at| at + ENGINE_ANSWER >= since) {
+        Starter::Engine
+    } else if now.saturating_duration_since(since) >= ENGINE_ANSWER {
+        Starter::Tonic
+    } else {
+        Starter::Undecided
+    }
+}
+
+/// The wait for the engine begins when a launch arrives. Signing in and loading
+/// the home screen can take longer than [`ENGINE_ANSWER`].
+fn note_waiting(now: Instant) {
+    WAITING_SINCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert(now);
+}
+
+/// Decide for the queued launches, and forget the engine's answer once it is used,
+/// so it never counts for a later launch.
+fn decide_starter(now: Instant) -> Starter {
+    let mut since = WAITING_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = ENGINE_STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    let decision = starter(*engine, *since.get_or_insert(now), now);
+    if decision != Starter::Undecided {
+        *since = None;
+        *engine = None;
+    }
+    decision
 }
 
 static LEAVE_STATE: Mutex<LeaveState> = Mutex::new(LeaveState::new());
@@ -429,10 +490,17 @@ pub fn tick() {
         home_ready,
         home_page_loaded_for(home_ready),
     );
-    if launch_ready {
-        let pending = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
-        for json in pending {
-            start(&json);
+    let queued = !PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+    if queued {
+        note_waiting(Instant::now());
+    }
+    if launch_ready && queued {
+        let starter = decide_starter(Instant::now());
+        if starter != Starter::Undecided {
+            let pending = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
+            for json in pending {
+                start(&json, starter);
+            }
         }
     }
     if LEAVE.swap(false, std::sync::atomic::Ordering::Acquire) {
@@ -502,8 +570,8 @@ fn publish_message(
 /// Publish a `Game.launch` payload for the cold-start deeplink path (#151).
 /// Returns whether the engine's message bus accepted the call, not whether a
 /// join followed; the engine's own log says that. Tonic's own subscriber
-/// receives it and dispatches `nativeAppBridgeV2StartGameWithParam` once sign-in
-/// and Home readiness allow.
+/// receives it, and once sign-in and Home readiness allow, starts the game if the
+/// engine did not.
 pub(crate) fn publish_game_launch(
     lib: tonic_linker_sys::Library,
     payload: &str,
@@ -586,7 +654,7 @@ fn leave() {
     }
 }
 
-fn start(json: &str) {
+fn start(json: &str, starter: Starter) {
     let Some(armed) = ARMED.get() else { return };
     if active_launch_matches(json) {
         println!("[launch] duplicate active {GAME_LAUNCH} ignored");
@@ -612,6 +680,11 @@ fn start(json: &str) {
             format!(", not carried [{}]", dropped.join(", "))
         },
     );
+    if starter == Starter::Engine {
+        println!("[launch] the engine starts this one itself");
+        began(armed, json);
+        return;
+    }
     // SAFETY: resolved StartGameWithParam export; fields strings outlive the call.
     match unsafe {
         tonic_linker_sys::game_activity::appbridge_start_game(
@@ -623,14 +696,19 @@ fn start(json: &str) {
         )
     } {
         Ok(rc) => {
-            reset_leave_state();
-            *ACTIVE_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(json.to_owned());
             println!("[launch] nativeAppBridgeV2StartGameWithParam -> {rc}");
-            if lifecycle() {
-                session(armed, &[0, 1]);
-            }
+            began(armed, json);
         }
         Err(e) => println!("[launch] nativeAppBridgeV2StartGameWithParam failed: {e}"),
+    }
+}
+
+/// A game session begins, whoever started it.
+fn began(armed: &Armed, json: &str) {
+    reset_leave_state();
+    *ACTIVE_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(json.to_owned());
+    if lifecycle() {
+        session(armed, &[0, 1]);
     }
 }
 
@@ -716,6 +794,45 @@ mod tests {
     use super::*;
 
     static STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_launch_the_engine_answers_is_not_started_twice() {
+        let seen = Instant::now() + Duration::from_secs(60);
+        let soon = seen + Duration::from_millis(50);
+        let late = seen + ENGINE_ANSWER;
+        assert_eq!(starter(None, seen, soon), Starter::Undecided);
+        assert_eq!(starter(Some(soon), seen, soon), Starter::Engine);
+        // Logged a moment before the launch was seen here.
+        let before = seen - Duration::from_secs(2);
+        assert_eq!(starter(Some(before), seen, soon), Starter::Engine);
+        // An engine that stays silent still gets its launch, but not at once.
+        assert_eq!(starter(None, seen, late), Starter::Tonic);
+        // The answer to an older launch says nothing about this one.
+        let old = seen - ENGINE_ANSWER - Duration::from_millis(1);
+        assert_eq!(starter(Some(old), seen, soon), Starter::Undecided);
+        assert_eq!(starter(Some(old), seen, late), Starter::Tonic);
+    }
+
+    #[test]
+    fn an_engine_answer_counts_for_one_launch_only() {
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *WAITING_SINCE.lock().unwrap() = None;
+        *ENGINE_STARTED.lock().unwrap() = None;
+        let now = Instant::now();
+        assert_eq!(decide_starter(now), Starter::Undecided);
+        note_engine_start();
+        assert_eq!(decide_starter(now), Starter::Engine);
+        assert_eq!(decide_starter(now), Starter::Undecided);
+        assert_eq!(decide_starter(now + ENGINE_ANSWER), Starter::Tonic);
+        assert_eq!(decide_starter(now + ENGINE_ANSWER), Starter::Undecided);
+        // The home screen took a minute, long after the engine answered.
+        *WAITING_SINCE.lock().unwrap() = None;
+        note_waiting(now);
+        note_engine_start();
+        let ready = now + Duration::from_secs(60);
+        note_waiting(ready);
+        assert_eq!(decide_starter(ready), Starter::Engine);
+    }
 
     #[test]
     fn disconnect_and_explicit_rejoin_clear_the_active_launch_without_claiming_leave() {
