@@ -2430,7 +2430,7 @@ fn seed_position(
         return seen;
     }
     let (w, h) = canvas;
-    (!touch_reported && w > 0 && h > 0).then(|| (w as f32 / 2.0, h as f32 / 2.0))
+    (!touch_reported && w > 0 && h > 0).then_some((w as f32 / 2.0, h as f32 / 2.0))
 }
 
 /// Enter on a single-line box, as an editor action.
