@@ -119,7 +119,10 @@ def main():
 
             def listen():
                 try:
-                    launcher.listen(sys.stdin.buffer)
+                    # If the dashboard dies first, this thread is still reading.
+                    # Keep the interpreter's own stdin free for clean shutdown.
+                    with os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stream:
+                        launcher.listen(stream)
                 finally:
                     server.terminate()
 

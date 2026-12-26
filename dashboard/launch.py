@@ -20,8 +20,10 @@ import saved_accounts
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".cache" / "tonic-dashboard"
+# Linux ignores a zero core limit for piped collectors such as /wsl-capture-crash.
+# Exactly one byte trips the kernel's recursion guard (fs/coredump.c) and is too small for an ELF core.
 BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
-        "--security-opt=no-new-privileges", "--ulimit", "core=0", "--log-driver", "none",
+        "--security-opt=no-new-privileges", "--ulimit", "core=1:1", "--log-driver", "none",
         "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=4g,mode=1777", "-w", "/tmp", "-e", "HOME=/tmp"]
 DOWNLOAD_LIMIT = 1200  # Seconds. The package is about 240 MB, and connections can be slow.
 MAX_AGE = 86400  # Roblox updates often, so the package is downloaded again every day.
