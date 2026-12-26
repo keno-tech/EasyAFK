@@ -203,8 +203,11 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   or sooner if a menu was in the way. That needs this page open, and never happens
   while you control an account. Point at a tag to see when it was last confirmed.
 - **Always be in a raid** keeps an account at one raid boss in Anime Pixel Legends. Open
-  the account, turn it on under **Raid boss** and pick the boss and difficulty. After a
-  disconnect the game puts an account in Infinite. EasyAFK then opens the game's own menu,
+  the account, turn it on under **Raid boss** and pick the boss and difficulty.
+  The third tab can show Owl Empress or Twin Devils. EasyAFK checks the artwork
+  before starting either raid. If the selected boss is missing, it reports
+  **Raid problem** and tries again later.
+  After a disconnect the game puts an account in Infinite. EasyAFK opens the game's menu,
   picks your boss, turns on Auto Raid and presses Play Solo. This also works with this page
   closed, as long as EasyAFK itself runs. A new choice leaves the raid that is going on
   once, without its drop, because EasyAFK cannot see which boss it is. It checks every 10

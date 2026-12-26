@@ -33,7 +33,7 @@ CALM_FPS = 5              # A preview. Anything faster means that somebody uses 
 
 VISIT_LIMIT = 150
 UNREADABLE = 12           # Pictures in a row
-UNDRAWN = 4               # Pictures without the artwork of the boss. After that its usual place has to do.
+UNDRAWN = 4               # Pictures to wait before trusting a tab that has only one known boss.
 SAME_CLICKS = 4
 DRAW_WAIT = 2.5
 CLICK_WAIT = 1.5
@@ -128,9 +128,10 @@ def choose(screen, want, seen):
         return "wait", None
     if not screen.drawn and seen.blanks < UNDRAWN:
         return "wait", None
-    boss = screen.boss if screen.drawn else game.USUAL[screen.tab]
-    if boss != want["boss"]:
-        usual = game.USUAL.index(want["boss"])
+    # A shared tab alone cannot tell us which raid would start. Require its artwork to match.
+    possible = (screen.boss,) if screen.drawn else game.TAB_BOSSES[screen.tab]
+    if possible != (want["boss"],):
+        usual = next(tab for tab, bosses in enumerate(game.TAB_BOSSES) if want["boss"] in bosses)
         left = [tab for tab in (usual, *range(len(game.TABS))) if tab not in (*seen.tabs, screen.tab)]
         return ("click", (game.TABS[left[0]], game.TAB_Y)) if left else ("fail", "boss")
     levels = list(game.DIFFICULTIES)

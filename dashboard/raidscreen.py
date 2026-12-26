@@ -10,7 +10,8 @@ import raidlooks as looks
 SIZE = (1280, 720)
 TABS = (175, 333, 491)  # The middle of each boss's tab
 TAB_Y = 98
-USUAL = ("arsenal-horror", "siege-golem", "twin-devils")  # The boss of each tab, for when its artwork does not load
+# Where to look first. The third tab has shown different bosses in different updates.
+TAB_BOSSES = (("arsenal-horror",), ("siege-golem",), ("owl-empress", "twin-devils"))
 BOSSES = tuple(looks.BOSSES)
 DIFFICULTIES = ("normal", "nightmare", "abyss")
 CHAT_ICON = (129, 27, 148, 37)  # Filled while the chat is open, an outline while it is closed
@@ -30,7 +31,8 @@ RAGE_DOTS, NAME_DOTS = 40, 100
 SURE_RAGE_DOTS = 90                   # Red ones, without a look at the other buttons
 MODE_BUTTONS = tuple((left, 430, left + 210, 435) for left in (135, 401, 667, 933))
 MODE_BUTTONS_BELOW = tuple((left, 627, left + 210, 631) for left in (135, 401, 667))
-TAB_TOPS = tuple((middle - 68, 82, middle + 68, 86) for middle in TABS)
+# Sample above the text and clear of the NEW badge on the upper right, even on an inactive tab.
+TAB_TOPS = tuple((middle - 68, 82, middle + 32, 86) for middle in TABS)
 LEVEL_EDGE = (670, 108, 900, 112)     # Of the box around the difficulty. The player list does not reach it.
 LEVEL_COLOURS = {"normal": (110, 231, 137), "nightmare": (255, 70, 112), "abyss": (169, 93, 254)}
 LEVEL_ALIKE = 30   # How far off the colour may be. They are more than 80 apart.
@@ -39,7 +41,7 @@ BESIDE_COLLECT = ((440, 466, 484, 471), (796, 466, 840, 471))
 REVIVE = ((366, 432, 486, 437), (794, 432, 914, 437))  # Both ends of the button that costs Robux
 REVIVE_AREA = (350, 420, 930, 490)
 FILLED = .85
-ART_ALIKE = 12     # How far the colours may be off, of 255. The same boss is off by up to 4, another by 25 or more.
+ART_ALIKE = 12     # How far the colours may be off, of 255. The same boss is off by up to 4, another by 23 or more.
 ART_LOADED = 12    # A picture that did not load yet is one plain colour.
 
 # The red square with a cross that closes a window. It is not always the same size.
