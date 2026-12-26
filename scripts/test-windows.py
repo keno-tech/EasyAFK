@@ -19,30 +19,45 @@ import server
 
 SECRET = "_|WARNING:-DO-NOT-SHARE-THIS.|_" + "A" * 3000
 # Reports the environment the real dashboard would get, then waits like it does.
-DASHBOARD = """#!/bin/bash
-env | grep ^EASYAFK_ > "$FAKE/env.tmp"; mv "$FAKE/env.tmp" "$FAKE/env"
-exec sleep 60
+DASHBOARD = r"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import time
+
+Path("env.tmp").write_text("".join(f"{k}={v}\n" for k, v in os.environ.items() if k.startswith("EASYAFK_")))
+Path("env.tmp").rename("env")
+while not Path("crash").exists():
+    time.sleep(.05)
+raise SystemExit(1)
 """
 DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE/docker-calls"
 [[ $1 != ps ]] || echo abc
 """
+PROCESS_TOOL = """#!/bin/bash
+echo "${0##*/} $*" >> "$FAKE/process-calls"
+[[ ${0##*/} == pkill ]]
+"""
 
 
+@unittest.skipUnless(sys.platform == "linux", "The Windows launcher runs its dashboard in Linux")
 class WindowsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
         for name, text in (("scripts/dashboard", DASHBOARD), ("bin/docker", DOCKER),
+                           ("bin/pkill", PROCESS_TOOL), ("bin/pgrep", PROCESS_TOOL),
                            ("easyafk-accounts", (ROOT / "windows/accounts.py").read_text())):
             path = self.home / name
             path.parent.mkdir(exist_ok=True)
             path.write_text(text)
             path.chmod(0o755)
+        # The real shutdown commands target every client owned by this user. Never fall back to the host PATH.
+        (self.home / "bin/python3").symlink_to(sys.executable)
         shutil.copy(ROOT / "windows/host.py", self.home / "dashboard-host.py")
         self.host = sp.Popen([sys.executable, "-u", "dashboard-host.py"], cwd=self.home, stdin=sp.PIPE, stdout=sp.PIPE,
-                             env=dict(os.environ, FAKE=str(self.home), PATH=f"{self.home}/bin:{os.environ['PATH']}"))
+                             env=dict(os.environ, FAKE=str(self.home), PATH=str(self.home / "bin")))
         self.addCleanup(self.stop)
         self.wait(self.home / "env")
         env = dict(line.split("=", 1) for line in (self.home / "env").read_text().splitlines())
@@ -156,20 +171,17 @@ class WindowsTests(unittest.TestCase):
         self.assertIn(b"closed", process.communicate(timeout=10)[1])
 
     def test_closing_the_launcher_stops_the_clients(self):
-        folder = self.home / "dashboard"
-        folder.mkdir()
-        (folder / "launch.py").write_text("import time; time.sleep(60)")
-        client = sp.Popen([sys.executable, str(folder / "launch.py")])
-        self.addCleanup(client.wait)
-        time.sleep(.5)
         self.host.stdin.close()
-        self.assertIsNotNone(client.wait(10))
         self.host.wait(30)
+        match = rf"-u {os.getuid()} -f dashboard/launch\.py"
+        self.assertEqual((self.home / "process-calls").read_text().splitlines(),
+                         [f"pkill -TERM {match}", f"pgrep {match}"])
         self.assertEqual((self.home / "docker-calls").read_text().splitlines()[-1], "stop -t 5 abc")
 
     def test_a_crashed_dashboard_leaves_the_clients(self):
-        sp.run(["pkill", "-P", str(self.host.pid)], check=True)
+        (self.home / "crash").touch()
         self.assertGreater(self.host.wait(10), 0)  # Exit with a failure code, not a Python abort.
+        self.assertFalse((self.home / "process-calls").exists())
         self.assertFalse((self.home / "docker-calls").exists())
 
 

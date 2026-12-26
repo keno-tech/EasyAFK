@@ -48,6 +48,7 @@ const split = { update() {}, makeDraggable() {} };
 const modes = { observe() {}, update() {}, draw(tag) { tag.hidden = true; } };
 // Keeping an account in a raid. raids.js fills this in.
 const raids = { render() {}, note: () => null };
+const boosts = { render() {} };
 const tileViews = new Map();   // id -> tile elements
 const frames = new Map();      // id -> { src, at }
 const frameErrors = new Map(); // id -> { message, at }
@@ -1550,6 +1551,7 @@ function renderPanels(client) {
   $('focus-state').dataset.tone = status.tone;
   modes.draw($('focus-mode'), client);
   raids.render(client);
+  boosts.render(client);
   $('focus-rejoin').hidden = !canRejoin(client);
   $('focus-rejoin').disabled = working;
   setText($('focus-rejoin'), needsCheck(client) ? 'Join again' : 'Rejoin game');

@@ -11,6 +11,7 @@
   <script src="split.js" defer></script>
   <script src="modes.js" defer></script>
   <script src="raids.js" defer></script>
+  <script src="boosts.js" defer></script>
 </head>
 <body data-view="overview">
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -140,11 +141,27 @@
             <label class="button switch"><input type="checkbox" role="switch" id="raid-on" aria-describedby="raid-status"><i aria-hidden="true"></i>Always be in a raid</label>
             <div class="raid-picks">
               <label for="raid-boss">Boss</label>
-              <select id="raid-boss"><option value="arsenal-horror">Arsenal Horror</option><option value="siege-golem">Siege Golem</option><option value="twin-devils">Twin Devils</option></select>
+              <select id="raid-boss">
+                <option value="arsenal-horror">Arsenal Horror</option>
+                <option value="siege-golem">Siege Golem</option>
+                <option value="owl-empress">Owl Empress</option>
+                <option value="twin-devils">Twin Devils</option>
+              </select>
               <label for="raid-difficulty">Difficulty</label>
               <select id="raid-difficulty"><option value="normal">Normal</option><option value="nightmare">Nightmare</option><option value="abyss">Abyss</option></select>
             </div>
             <p id="raid-status" class="raid-status muted" role="status"></p>
+          </section>
+
+          <section id="luck-panel" class="panel" aria-labelledby="luck-title" hidden>
+            <h3 id="luck-title">Guild Luck Boost</h3>
+            <label class="button switch"><input type="checkbox" role="switch" id="luck-on" aria-describedby="luck-cost luck-status"><i aria-hidden="true"></i>Auto Luck Boost</label>
+            <div class="raid-picks">
+              <label for="luck-minutes">Every (minutes)</label>
+              <input id="luck-minutes" type="number" min="1" max="1440" step="1" value="14" required>
+            </div>
+            <p id="luck-cost" class="raid-status">Each tap spends 150,000 gems for 15 minutes of guild luck.</p>
+            <p id="luck-status" class="raid-status muted" role="status"></p>
           </section>
 
           <form id="tune-form" class="panel">

@@ -33,7 +33,7 @@ CALM_FPS = 5              # A preview. Anything faster means that somebody uses 
 
 VISIT_LIMIT = 150
 UNREADABLE = 12           # Pictures in a row
-UNDRAWN = 4               # Pictures without the artwork of the boss. After that its usual place has to do.
+UNDRAWN = 4               # Pictures to wait before trusting a tab that has only one known boss.
 SAME_CLICKS = 4
 DRAW_WAIT = 2.5
 CLICK_WAIT = 1.5
@@ -60,18 +60,18 @@ def valid(choice):
 
 
 class Choices:
-    """Which raid each account should be in, by its name. Kept in a file, because the page may be closed."""
-    def __init__(self, path=STORE):
+    """Settings by account name. Raids and guild boosts use separate files."""
+    def __init__(self, path=STORE, validate=valid):
         self.path, self.lock = Path(path), threading.Lock()
         try:
             saved = json.loads(self.path.read_text())
         except FileNotFoundError:
             saved = {}
         except (OSError, ValueError) as error:
-            print(f"Saved raids are unreadable: {type(error).__name__}", file=sys.stderr, flush=True)
+            print(f"Saved {self.path.stem} are unreadable: {type(error).__name__}", file=sys.stderr, flush=True)
             saved = {}
         saved = saved if isinstance(saved, dict) else {}
-        self.all = {name: choice for name, choice in saved.items() if valid(choice)}
+        self.all = {name: choice for name, choice in saved.items() if validate(choice)}
 
     def get(self, name):
         return self.all.get(name.lower())
@@ -128,9 +128,10 @@ def choose(screen, want, seen):
         return "wait", None
     if not screen.drawn and seen.blanks < UNDRAWN:
         return "wait", None
-    boss = screen.boss if screen.drawn else game.USUAL[screen.tab]
-    if boss != want["boss"]:
-        usual = game.USUAL.index(want["boss"])
+    # A shared tab alone cannot tell us which raid would start. Require its artwork to match.
+    possible = (screen.boss,) if screen.drawn else game.TAB_BOSSES[screen.tab]
+    if possible != (want["boss"],):
+        usual = next(tab for tab, bosses in enumerate(game.TAB_BOSSES) if want["boss"] in bosses)
         left = [tab for tab in (usual, *range(len(game.TABS))) if tab not in (*seen.tabs, screen.tab)]
         return ("click", (game.TABS[left[0]], game.TAB_Y)) if left else ("fail", "boss")
     levels = list(game.DIFFICULTIES)
@@ -240,16 +241,19 @@ class Visit:
             self.mouse("move", ASIDE)
             self.sleep(CLICK_WAIT)
 
-    def click(self, spot):
+    def click(self, spot, before_press=None):
         if not self.mouse("move", spot):
             return
         self.sleep(PRESS)
         if game.near_revive(spot) and not self.picture().page:
             return  # Something came up since the last picture. This click might offer to pay Robux.
+        if before_press and not before_press():
+            return
         if self.mouse("button-down", spot, 1):
             self.sleep(PRESS)
-            self.mouse("button-up", spot, 1)
+            released = self.mouse("button-up", spot, 1)
             self.sleep(PRESS)
+            return released
 
     def act(self, what, spot):
         if not self.acted:
@@ -310,9 +314,10 @@ class Visit:
 
 class Keeper:
     """Looks at the accounts in turn. One at a time, because drawing needs the processor."""
-    def __init__(self, clients, turn, choices=None, clock=time.monotonic, sleep=None):
+    def __init__(self, clients, turn, choices=None, clock=time.monotonic, sleep=None, boosts=None):
         self.clients, self.turn, self.clock = clients, turn, clock
         self.choices = choices or Choices()
+        self.boosts = boosts
         self.stop, self.lock = threading.Event(), threading.Lock()
         self.sleep = sleep or self.stop.wait
         self.watches = {}
@@ -348,14 +353,28 @@ class Keeper:
     def tick(self):
         here = [(worker, client) for worker, client in self.clients() if client.get("place_id") == PLACE]
         due = []
+        boost = None
         with self.lock:
             watches = {}
             for worker, client in here:
-                watches[worker.id], ready = observe(self.watches.get(worker.id, Watch()), client, self.clock())
+                now = self.clock()
+                watch, ready = observe(self.watches.get(worker.id, Watch()), client, now)
+                watches[worker.id] = watch
+                # A boost has its own timer, even if this account never runs raids.
+                if (self.boosts and boost is None and watch.calm is not None and now - watch.calm >= watch.rest
+                        and not worker.demo and self.boosts.due(worker.name)):
+                    boost = worker
                 if ready:
                     # Raids first. Closing the windows of other accounts can wait a little.
                     due.append((not self.choices.get(worker.name), watches[worker.id].due, worker))
             self.watches = watches
+        if boost is not None:
+            if self.turn.acquire(blocking=False):
+                try:
+                    self.boosts.visit(boost, self.sleep, self.stop.is_set)
+                finally:
+                    self.turn.release()
+            return
         if not due:
             return
         self.visit(min(due, key=lambda item: item[:2])[2])

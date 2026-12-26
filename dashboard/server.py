@@ -15,6 +15,7 @@ import time
 import sys
 from urllib.parse import quote
 
+import boosts
 import budget
 import checks
 import lane
@@ -55,7 +56,8 @@ WATCH_RETRY = 1
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript"),
-          "/modes.js": ("modes.js", "text/javascript"), "/raids.js": ("raids.js", "text/javascript")}
+          "/modes.js": ("modes.js", "text/javascript"), "/raids.js": ("raids.js", "text/javascript"),
+          "/boosts.js": ("boosts.js", "text/javascript")}
 
 
 def docker(*args, timeout=10):
@@ -431,13 +433,15 @@ class Fleet:
         self.last_scan = 0.0
         self.supervisor = supervisor.Supervisor(self.snapshot)
         self.checks = checks.Checks(self.passed)
-        self.raids = raids.Keeper(self.calm, self.look_lock)
+        self.boosts = boosts.Timers()
+        self.raids = raids.Keeper(self.calm, self.look_lock, boosts=self.boosts)
 
     def listed(self, worker):
         return self.described(worker, worker.status())
 
     def described(self, worker, client):
-        extra = {"rejoin": self.supervisor.summary(worker.id), "raid": self.raids.summary(worker)}
+        extra = {"rejoin": self.supervisor.summary(worker.id), "raid": self.raids.summary(worker),
+                 "luck": self.boosts.summary(worker.name)}
         return {**client, **{key: value for key, value in extra.items() if value}}
 
     def calm(self):
@@ -461,6 +465,22 @@ class Fleet:
         except OSError:
             return {"error": "Unable to save the raid. Check that your disk is not full."}
         return {"ok": True}
+
+    def luck(self, body):
+        """An omitted interval turns this account's guild boost off."""
+        if set(body) != {"op", "id"} and (set(body) != {"op", "id", "minutes"}
+                                            or not boosts.valid_minutes(body["minutes"])):
+            raise ValueError
+        with self.lock:
+            worker = self.workers.get(body["id"])
+        if worker is None or worker.demo or not re.fullmatch(PROFILE, worker.name):
+            return {"error": "Select a named game client."}
+        if "minutes" in body and worker.recent(supervisor.EVERY).get("place_id") != raids.PLACE:
+            return {"error": "Select an Anime Pixel Legends client."}
+        try:
+            return {"ok": True, "luck": self.boosts.set(worker.name, body.get("minutes"))}
+        except OSError:
+            return {"error": "Unable to save the Luck Boost timer. Check that your disk is not full."}
 
     def snapshot(self):
         # Refresh container membership asynchronously while the UI is active.
@@ -635,6 +655,8 @@ class Fleet:
             return self.look(body)
         if body.get("op") == "raid":
             return self.raid(body)
+        if body.get("op") == "luck":
+            return self.luck(body)
         cmd = command(body)
         if "ids" in body:
             return self.together(cmd, body)

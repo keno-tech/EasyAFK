@@ -7,8 +7,8 @@ multi-process test. The Android game engine is proprietary and is not bundled.
 
 ## Windows launcher
 
-[Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/download/v1.3.0-windows.1/EasyAFKSetup.exe)
-or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/tag/v1.3.0-windows.1).
+[Download EasyAFKSetup.exe](https://github.com/keno-tech/EasyAFK/releases/latest/download/EasyAFKSetup.exe)
+or [get the ZIP, checksums and release notes](https://github.com/keno-tech/EasyAFK/releases/latest).
 This preview is unsigned. From version 1.4.0 it [updates itself](windows/README.md#what-setup-changes) when it opens.
 
 [Windows setup and build instructions](windows/README.md) cover the
@@ -203,8 +203,11 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   or sooner if a menu was in the way. That needs this page open, and never happens
   while you control an account. Point at a tag to see when it was last confirmed.
 - **Always be in a raid** keeps an account at one raid boss in Anime Pixel Legends. Open
-  the account, turn it on under **Raid boss** and pick the boss and difficulty. After a
-  disconnect the game puts an account in Infinite. EasyAFK then opens the game's own menu,
+  the account, turn it on under **Raid boss** and pick the boss and difficulty.
+  The third tab can show Owl Empress or Twin Devils. EasyAFK checks the artwork
+  before starting either raid. If the selected boss is missing, it reports
+  **Raid problem** and tries again later.
+  After a disconnect the game puts an account in Infinite. EasyAFK opens the game's menu,
   picks your boss, turns on Auto Raid and presses Play Solo. This also works with this page
   closed, as long as EasyAFK itself runs. A new choice leaves the raid that is going on
   once, without its drop, because EasyAFK cannot see which boss it is. It checks every 10
@@ -214,6 +217,17 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   changes its menu, EasyAFK clicks nothing it does not recognise and the tag says **Raid
   problem**. Point at it to see why. The choices are saved by account name in
   `~/.config/easyafk/raids.json`.
+- **Guild Luck Boost** in Focus lets one Anime Pixel Legends account buy 15 minutes of
+  luck for the whole guild. **Each purchase costs that account 150,000 gems**, even
+  when luck is already active. Set the interval in minutes (14 by default), then
+  turn on **Auto Luck Boost**. The first attempt starts when the account is idle.
+  EasyAFK opens Guild → Treasury → Boosts, checks the clover and price on the right,
+  then taps the button and confirms its own prompt. If the menu is covered or the
+  price is unreadable, it skips the purchase. The panel shows the last attempt
+  and next check. Missed intervals never trigger a burst of purchases.
+  This runs independently of raids while the dashboard server is running, even
+  with the browser closed. Timers are off by default and saved by account name in
+  `~/.config/easyafk/boosts.json`.
 - **Player list and chat** of Roblox are closed soon after an account joins Anime Pixel
   Legends. It has to be soon: a parked client is so slow that Roblox stops the scripts of
   its own windows after some minutes ("Script timeout" in its log). They then stay as they
