@@ -86,6 +86,20 @@ waiting client joins by itself. Close the Roblox app then. It stays signed in as
 
 ## Troubleshooting and removal
 
+**Disk space drops after a client crashes.** Older EasyAFK builds could leave
+large memory dumps in `%TEMP%\wsl-crashes`. [WSL keeps 10 dumps by default](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#main-wsl-settings),
+and each can be several gigabytes. This build blocks those dumps for newly
+started clients without changing other WSL apps or requiring a WSL restart.
+It does not prevent the client from crashing or remove existing files.
+
+To recover space, open `%TEMP%\wsl-crashes` in File Explorer. Look for files
+like `wsl-crash-…-_shared_runtime-11.dmp` from the time of the crash. Delete
+only the dumps you recognize and no longer need. If they went to the Recycle
+Bin, remove those same files there to reclaim the space. Leave the Tonic
+virtual disk in place. Dumps can contain sign-in data. When reporting a
+crash, share the time, EasyAFK version and what happened just before it
+instead of sending the dump.
+
 **"Virtualization is turned off in this PC's BIOS"** means Windows cannot start
 Linux until you change a BIOS setting. Restart, open the BIOS (usually Del or F2)
 and turn on **SVM Mode** on AMD or **Intel Virtualization Technology** on Intel.
