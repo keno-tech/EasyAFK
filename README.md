@@ -217,6 +217,17 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   changes its menu, EasyAFK clicks nothing it does not recognise and the tag says **Raid
   problem**. Point at it to see why. The choices are saved by account name in
   `~/.config/easyafk/raids.json`.
+- **Guild Luck Boost** in Focus lets one Anime Pixel Legends account buy 15 minutes of
+  luck for the whole guild. **Each purchase costs that account 150,000 gems**, even
+  when luck is already active. Set the interval in minutes (14 by default), then
+  turn on **Auto Luck Boost**. The first attempt starts when the account is idle.
+  EasyAFK opens Guild → Treasury → Boosts, checks the clover and price on the right,
+  then taps the button and confirms its own prompt. If the menu is covered or the
+  price is unreadable, it skips the purchase. The panel shows the last attempt
+  and next check. Missed intervals never trigger a burst of purchases.
+  This runs independently of raids while the dashboard server is running, even
+  with the browser closed. Timers are off by default and saved by account name in
+  `~/.config/easyafk/boosts.json`.
 - **Player list and chat** of Roblox are closed soon after an account joins Anime Pixel
   Legends. It has to be soon: a parked client is so slow that Roblox stops the scripts of
   its own windows after some minutes ("Script timeout" in its log). They then stay as they
