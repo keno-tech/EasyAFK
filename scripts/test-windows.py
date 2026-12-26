@@ -169,7 +169,7 @@ class WindowsTests(unittest.TestCase):
 
     def test_a_crashed_dashboard_leaves_the_clients(self):
         sp.run(["pkill", "-P", str(self.host.pid)], check=True)
-        self.host.wait(10)
+        self.assertGreater(self.host.wait(10), 0)  # Exit with a failure code, not a Python abort.
         self.assertFalse((self.home / "docker-calls").exists())
 
 
