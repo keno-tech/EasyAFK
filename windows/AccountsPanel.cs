@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using static Ui;
 
 /// <summary>The saved account list, with controls to add and remove accounts. The dashboard starts them.</summary>
 internal sealed class AccountsPanel : Panel
@@ -21,8 +22,8 @@ internal sealed class AccountsPanel : Panel
         this.store = store;
         this.browserFolder = browserFolder;
         this.report = report;
-        Size = new Size(474, 205);
-        list.SetBounds(0, 0, 474, 160);
+        Size = new Size(554, 184);
+        list.SetBounds(0, 0, 554, 136);
         list.View = View.Details;
         list.FullRowSelect = true;
         list.HideSelection = false;
@@ -30,25 +31,39 @@ internal sealed class AccountsPanel : Panel
         list.BorderStyle = BorderStyle.FixedSingle;
         list.BackColor = Color.FromArgb(24, 33, 51);
         list.ForeColor = Color.White;
-        list.AccessibleName = "Saved accounts";
-        list.Columns.Add("Account", 230);
-        list.Columns.Add("Last used", 200);
+        list.Columns.Add("", 278);
+        list.Columns.Add("", 240);
+        list.Resize += (s, e) => {
+            list.Columns[0].Width = list.ClientSize.Width / 2;
+            list.Columns[1].Width = Math.Max(0, list.ClientSize.Width / 2 - SystemInformation.VerticalScrollBarWidth);
+        };
         Controls.Add(list);
         buttons = new[] {
-            Command("Add account", 0, 170, SignIn),
-            Command("Paste session", 162, 170, Paste),
-            Command("Remove", 324, 170, Remove)
+            Command(0, SignIn),
+            Command(189, Paste),
+            Command(378, Remove)
         };
-        Fill(new long[0]);
+        Localize();
         store.Changed += () => Fill(Selected.Select(a => a.UserId).ToList());
     }
 
-    Button Command(string text, int x, int y, Func<Task> run)
+    public void Localize()
+    {
+        list.AccessibleName = T("Saved accounts", "บัญชีที่บันทึกไว้");
+        list.Columns[0].Text = T("Account", "บัญชี");
+        list.Columns[1].Text = T("Last used", "ใช้ล่าสุด");
+        buttons[0].Text = T("Add account", "เพิ่มบัญชี");
+        buttons[1].Text = T("Paste session", "วางค่าเซสชัน");
+        buttons[2].Text = T("Remove", "ลบออก");
+        Fill(Selected.Select(a => a.UserId).ToList());
+    }
+
+    Button Command(int x, Func<Task> run)
     {
         var button = new Button {
-            Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(42, 57, 78), Cursor = Cursors.Hand
+            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(42, 57, 78), Cursor = Cursors.Hand
         };
-        button.SetBounds(x, y, 150, 35);
+        button.SetBounds(x, 145, 176, 39);
         button.FlatAppearance.BorderSize = 0;
         button.Click += async (s, e) => {
             SetEnabled(false);
@@ -66,8 +81,8 @@ internal sealed class AccountsPanel : Panel
     }
 
     internal static string Explain(Exception e) =>
-        e is TaskCanceledException ? "Roblox did not answer in time. Try again."
-        : e is HttpRequestException && e.InnerException != null ? "Could not reach Roblox. Check your connection."
+        e is TaskCanceledException ? T("Roblox did not answer in time. Try again.", "Roblox ไม่ตอบสนองภายในเวลาที่กำหนด ลองอีกครั้ง")
+        : e is HttpRequestException && e.InnerException != null ? T("Could not reach Roblox. Check your connection.", "เชื่อมต่อ Roblox ไม่ได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต")
         : e.Message;
 
     void Fill(ICollection<long> selected)
@@ -75,7 +90,7 @@ internal sealed class AccountsPanel : Panel
         list.BeginUpdate();
         list.Items.Clear();
         foreach (var account in store.Items)
-            list.Items.Add(new ListViewItem(new[] { account.Username, account.Expired ? "Sign in again" : account.LastUsed.ToLocalTime().ToString("g") }) {
+            list.Items.Add(new ListViewItem(new[] { account.Username, account.Expired ? T("Sign in again", "เข้าสู่ระบบอีกครั้ง") : account.LastUsed.ToLocalTime().ToString("g", DisplayCulture) }) {
                 Tag = account, Selected = selected.Contains(account.UserId)
             });
         list.EndUpdate();
@@ -98,8 +113,8 @@ internal sealed class AccountsPanel : Panel
         string text = AskSession();
         if (text == null) return;
         string session = RobloxSession.Clean(text);
-        if (session == null) { report("That is not a session value."); return; }
-        report("Checking the session with Roblox…");
+        if (session == null) { report(T("That is not a session value.", "ค่าเซสชันไม่ถูกต้อง")); return; }
+        report(T("Checking the session with Roblox…", "กำลังตรวจสอบเซสชันกับ Roblox…"));
         Save(await RobloxSession.Identify(session));
     }
 
@@ -107,19 +122,20 @@ internal sealed class AccountsPanel : Panel
     {
         store.Put(account);
         Fill(new[] { account.UserId });
-        report("Saved " + account.Username + ".");
+        report(T("Saved " + account.Username + ".", "บันทึก " + account.Username + " แล้ว"));
     }
 
     Task Remove()
     {
         var accounts = Selected;
-        if (accounts.Count == 0) { report("Select an account to remove."); return Task.CompletedTask; }
+        if (accounts.Count == 0) { report(T("Select an account to remove.", "เลือกบัญชีที่ต้องการลบออก")); return Task.CompletedTask; }
         string names = string.Join(", ", accounts.Select(a => a.Username));
-        if (MessageBox.Show(this, "Remove " + names + " from this PC?\n\nThis does not sign the account out of Roblox. To end its session, log out of other devices in Roblox settings.",
-                "Remove saved account", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK) {
+        if (MessageBox.Show(this, T("Remove " + names + " from this PC?\n\nThis does not sign the account out of Roblox. To end its session, log out of other devices in Roblox settings.",
+                "ต้องการลบ " + names + " ออกจากเครื่องนี้หรือไม่\n\nบัญชียังคงเข้าสู่ระบบ Roblox อยู่ หากต้องการสิ้นสุดเซสชัน ให้ออกจากระบบบนอุปกรณ์อื่นในการตั้งค่า Roblox"),
+                T("Remove saved account", "ลบบัญชีที่บันทึกไว้"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK) {
             store.Remove(accounts.Select(a => a.UserId));
             Fill(new long[0]);
-            report("Removed " + names + ".");
+            report(T("Removed " + names + ".", "ลบ " + names + " ออกแล้ว"));
         }
         return Task.CompletedTask;
     }
@@ -127,18 +143,19 @@ internal sealed class AccountsPanel : Panel
     string AskSession()
     {
         using (var form = new Form {
-            Text = "Paste session", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+            Text = T("Paste session", "วางค่าเซสชัน"), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, Font = Font,
-            AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(430, 150)
+            AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(470, 188)
         }) {
-            var label = new Label { Text = "Paste the account's .ROBLOSECURITY value. Anyone who has it can use the account, so never share it." };
-            var box = new TextBox { UseSystemPasswordChar = true, AccessibleName = "Session value" };
-            var save = new Button { Text = "Save account", DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
-            label.SetBounds(16, 12, 398, 44);
-            box.SetBounds(16, 60, 398, 28);
-            save.SetBounds(180, 104, 130, 32);
-            cancel.SetBounds(320, 104, 94, 32);
+            var label = new Label { Text = T("Paste the account's .ROBLOSECURITY value. Anyone who has it can use the account, so never share it.",
+                "วางค่า .ROBLOSECURITY ของบัญชี ผู้ที่มีค่านี้สามารถใช้บัญชีของคุณได้ อย่าเปิดเผยค่านี้แก่ผู้อื่น") };
+            var box = new TextBox { UseSystemPasswordChar = true, AccessibleName = T("Session value", "ค่าเซสชัน") };
+            var save = new Button { Text = T("Save account", "บันทึกบัญชี"), DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = T("Cancel", "ยกเลิก"), DialogResult = DialogResult.Cancel };
+            label.SetBounds(16, 14, 438, 66);
+            box.SetBounds(16, 86, 438, 28);
+            save.SetBounds(202, 132, 138, 39);
+            cancel.SetBounds(350, 132, 104, 39);
             form.Controls.AddRange(new Control[] { box, save, cancel, label });
             form.AcceptButton = save;
             form.CancelButton = cancel;

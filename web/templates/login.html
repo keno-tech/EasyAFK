@@ -1,0 +1,59 @@
+{% extends 'shell.html' %}
+{% load static %}
+{% block title %}{% if verify %}{% if th %}ยืนยันอีเมล{% else %}Verify your email{% endif %}{% elif th %}เข้าสู่ระบบ{% else %}Sign in{% endif %} · EasyAFK Pro{% endblock %}
+{% block content %}
+<section class="sign-in">
+  <img class="landscape" src="{% static 'site/dusk.png' %}" alt="" fetchpriority="high">
+  <div class="container">
+    <div class="panel login">
+      <svg class="icon emblem" aria-hidden="true" viewBox="0 0 32 32">
+        <rect x="2" y="6" width="28" height="21" rx="4"/><path d="m3 8 11 8a3.4 3.4 0 0 0 4 0l11-8M3 25l8-8m18 8-8-8"/>
+      </svg>
+      {% if verify %}
+        <h1>{% if th %}ตรวจสอบอีเมลของคุณ{% else %}Check your email{% endif %}</h1>
+        <p class="muted">{% if th %}กรอกรหัส 8 หลักที่เราส่งให้ทางอีเมลในเบราว์เซอร์นี้ภายใน 10 นาที{% else %}Enter the 8-digit code we emailed you. Use this browser within 10 minutes.{% endif %}</p>
+      {% else %}
+        <h1>{% if th %}เข้าสู่ระบบ EasyAFK Pro{% else %}Sign in to EasyAFK Pro{% endif %}</h1>
+        <p class="muted">{% if th %}เราจะส่งรหัสใช้ครั้งเดียวให้ทางอีเมล หากยังไม่มีบัญชี เราจะสร้างให้เมื่อคุณยืนยันอีเมล{% else %}We’ll email you a one-time code. If you’re new, we’ll create your account when you verify your email.{% endif %}</p>
+      {% endif %}
+      <form method="post" action="{% if verify %}/login/verify/{% else %}/login/{% endif %}" class="stack">
+        {% csrf_token %}
+        {% if verify %}
+          <label>{% if th %}รหัสเข้าสู่ระบบ{% else %}Sign-in code{% endif %}
+            <input class="field otp" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required autofocus {% if issue %}aria-invalid="true" aria-describedby="issue"{% endif %}>
+          </label>
+        {% else %}
+          <label>{% if th %}อีเมล{% else %}Email address{% endif %}
+            <input class="field" type="email" name="email" placeholder="you@example.com" maxlength="254" required autocomplete="email" autocapitalize="none" spellcheck="false" autofocus {% if issue %}aria-describedby="issue"{% endif %}{% if issue == 'invalid' %} aria-invalid="true"{% endif %}>
+          </label>
+        {% endif %}
+        {% if issue %}
+          <p id="issue" class="problem" role="alert">
+            {% if issue == 'code' %}{% if th %}รหัสไม่ถูกต้องหรือหมดอายุแล้ว ลองอีกครั้งหรือขอรหัสใหม่{% else %}That code is incorrect or expired. Try again or request a new one.{% endif %}
+            {% elif issue == 'limit' %}{% if th %}ลองเข้าสู่ระบบบ่อยเกินไป กรุณาลองอีกครั้งใน 10 นาที{% else %}Too many attempts. Please try again in 10 minutes.{% endif %}
+            {% elif issue == 'email' %}{% if th %}ส่งอีเมลไม่สำเร็จ กรุณาลองอีกครั้งภายหลัง{% else %}We couldn’t send your email. Please try again later.{% endif %}
+            {% else %}{% if th %}กรุณากรอกอีเมลที่ถูกต้อง{% else %}Enter a valid email address.{% endif %}{% endif %}
+          </p>
+        {% endif %}
+        <button class="button primary" type="submit">
+          {% if verify %}{% if th %}ยืนยันและเข้าสู่ระบบ{% else %}Verify and sign in{% endif %}{% elif th %}ส่งรหัสเข้าสู่ระบบ{% else %}Email me a code{% endif %}
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+        </button>
+      </form>
+      {% if verify %}
+        <p class="hint"><a href="/login/">{% if th %}ขอรหัสใหม่หรือเปลี่ยนอีเมล{% else %}Request a new code or change email{% endif %}</a></p>
+      {% else %}
+        <p class="hint">{% if th %}เมื่อดำเนินการต่อ คุณยอมรับ<a href="/terms/">ข้อกำหนด</a>และรับทราบ<a href="/privacy/">นโยบายความเป็นส่วนตัว</a>{% else %}By continuing, you agree to the <a href="/terms/">terms</a> and acknowledge the <a href="/privacy/">privacy notice</a>.{% endif %}</p>
+      {% endif %}
+      {% if local_demo %}
+      <form method="post" action="/preview/" class="stack">
+        {% csrf_token %}
+        <button class="button" type="submit">{% if th %}เปิดบัญชีตัวอย่างในเครื่อง{% else %}Open local demo account{% endif %}</button>
+        <p class="hint">{% if th %}ตัวอย่างในเครื่องเท่านั้น ไม่มีการส่งอีเมลหรือเรียกเก็บเงิน{% else %}Local preview only. No email or payment needed.{% endif %}</p>
+      </form>
+      {% endif %}
+      <a class="login-help" href="/help/#faq">{% if verify %}{% if th %}ไม่ได้รับรหัสเข้าสู่ระบบใช่ไหม{% else %}Didn’t get a code?{% endif %}{% elif th %}ความช่วยเหลือในการเข้าสู่ระบบ{% else %}Sign-in help{% endif %}</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

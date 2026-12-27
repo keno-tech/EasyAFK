@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block head %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'account/portal.css' %}">
+{% endblock %}
+{% block content %}
+<div class="container workspace">
+  {% block workspace %}{% endblock %}
+  <nav class="support-links" aria-label="{% if th %}ความช่วยเหลือ{% else %}Support{% endif %}">
+    <a href="/help/#troubleshooting">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1-1.5 2.4m0 3h.01"/></svg>
+      {% if th %}แก้ไขปัญหา{% else %}Troubleshooting{% endif %}
+    </a>
+    {% if user.is_authenticated %}
+      <a href="/help/new/">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1Z M8 9h8m-8 4h5"/></svg>
+        {% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %}
+      </a>
+    {% endif %}
+  </nav>
+</div>
+{% endblock %}
+{% block scripts %}
+  {{ block.super }}
+  <script defer src="{% static 'account/portal.js' %}"></script>
+{% endblock %}

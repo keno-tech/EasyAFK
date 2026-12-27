@@ -1,7 +1,7 @@
 """What a picture of Anime Pixel Legends shows, as far as getting into a raid needs it. No I/O here.
 
-It reads no words, so the game may be in any language: buttons are recognised by their colour and exact edges, and the
-bosses by their artwork (raidlooks.py). A menu that the game changed is not recognised, and nothing in it is clicked.
+Buttons are recognised by their colour and edges, and bosses by their artwork in any language.
+A menu that the game changed is not recognised, and nothing in it is clicked.
 """
 from dataclasses import dataclass, replace
 
@@ -10,8 +10,9 @@ import raidlooks as looks
 SIZE = (1280, 720)
 TABS = (175, 333, 491)  # The middle of each boss's tab
 TAB_Y = 98
-USUAL = ("arsenal-horror", "siege-golem", "twin-devils")  # The boss of each tab, for when its artwork does not load
-BOSSES = tuple(looks.BOSSES)
+BOSSES = tuple(looks.BOSSES)  # In tab order
+# Only the first two tabs kept their bosses. The third needs a matching portrait.
+FALLBACK = {0: "arsenal-horror", 1: "siege-golem"}
 DIFFICULTIES = ("normal", "nightmare", "abyss")
 CHAT_ICON = (129, 27, 148, 37)  # Filled while the chat is open, an outline while it is closed
 START_BUTTON = (380, 530, 444, 540)  # The end that the chat does not reach
@@ -30,8 +31,9 @@ RAGE_DOTS, NAME_DOTS = 40, 100
 SURE_RAGE_DOTS = 90                   # Red ones, without a look at the other buttons
 MODE_BUTTONS = tuple((left, 430, left + 210, 435) for left in (135, 401, 667, 933))
 MODE_BUTTONS_BELOW = tuple((left, 627, left + 210, 631) for left in (135, 401, 667))
-TAB_TOPS = tuple((middle - 68, 82, middle + 68, 86) for middle in TABS)
-LEVEL_EDGE = (670, 108, 900, 112)     # Of the box around the difficulty. The player list does not reach it.
+# The NEW badge overlaps the upper-right corner of a tab, even when another tab is selected.
+TAB_TOPS = tuple((middle - 68, 82, middle + 30, 86) for middle in TABS)
+LEVEL_EDGE = (670, 109, 900, 111)     # Of the box around the difficulty. The player list does not reach it.
 LEVEL_COLOURS = {"normal": (110, 231, 137), "nightmare": (255, 70, 112), "abyss": (169, 93, 254)}
 LEVEL_ALIKE = 30   # How far off the colour may be. They are more than 80 apart.
 COLLECT = (498, 466, 780, 471)
@@ -39,7 +41,7 @@ BESIDE_COLLECT = ((440, 466, 484, 471), (796, 466, 840, 471))
 REVIVE = ((366, 432, 486, 437), (794, 432, 914, 437))  # Both ends of the button that costs Robux
 REVIVE_AREA = (350, 420, 930, 490)
 FILLED = .85
-ART_ALIKE = 12     # How far the colours may be off, of 255. The same boss is off by up to 4, another by 25 or more.
+ART_ALIKE = 12     # How far the colours may be off, of 255. The same boss is off by up to 4, another by over 20.
 ART_LOADED = 12    # A picture that did not load yet is one plain colour.
 
 # The red square with a cross that closes a window. It is not always the same size.

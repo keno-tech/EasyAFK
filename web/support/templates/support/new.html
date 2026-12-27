@@ -1,0 +1,28 @@
+{% extends "support/base.html" %}
+{% block title %}{% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %} · EasyAFK Pro{% endblock %}
+{% block help %}
+<a class="help-back" href="{% url 'support:tickets' %}">← {% if th %}คำขอของฉัน{% else %}My tickets{% endif %}</a>
+<header class="help-header">
+  <h1>{% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %}</h1>
+  <a href="{% url 'support:home' %}">{% if th %}ดูคู่มือและคำถามที่พบบ่อย{% else %}Read the guide and FAQ{% endif %}</a>
+</header>
+<form method="post" class="help-panel help-form" autocomplete="off">
+  {% csrf_token %}
+  {% include "support/issue.html" %}
+  <label>{% if th %}หมวดหมู่{% else %}Topic{% endif %}
+    <select name="topic" required>
+      <option value="">{% if th %}เลือกหมวดหมู่{% else %}Choose a topic{% endif %}</option>
+      {% for key, name in topics %}<option value="{{ key }}"{% if draft.topic == key %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{% if th %}หัวข้อ{% else %}Subject{% endif %}
+    <input name="subject" required maxlength="120" value="{{ draft.subject }}" dir="auto" aria-describedby="help-safety"
+           placeholder="{% if th %}เช่น เปิดแดชบอร์ดไม่ได้หลังรีสตาร์ต{% else %}For example, dashboard won’t open after restart{% endif %}">
+  </label>
+  {% include "support/body.html" %}
+  <div class="help-actions">
+    <button class="button primary">{% if th %}ส่งคำขอ{% else %}Submit ticket{% endif %}</button>
+    <a href="{% url 'support:tickets' %}">{% if th %}ยกเลิก{% else %}Cancel{% endif %}</a>
+  </div>
+</form>
+{% endblock %}

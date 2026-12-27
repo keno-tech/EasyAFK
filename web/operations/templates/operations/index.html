@@ -1,0 +1,113 @@
+{% extends "operations/base.html" %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<div class="heading">
+  <h1>Subscriptions</h1>
+  <span class="note">As of {{ now|date:"M j, H:i" }} UTC</span>
+</div>
+<nav class="metrics card" aria-label="Subscription totals">
+  <a href="?state=usd#customers"><span>Monthly total · USD</span><strong>${{ metrics.usd }}</strong></a>
+  <a href="?state=thb#customers"><span>Monthly total · THB</span><strong>฿{{ metrics.thb }}</strong></a>
+  <a href="?state=active#customers"><span>Paid</span><strong>{{ metrics.paid }}</strong></a>
+  <a href="?state=trialing#customers"><span>On trial</span><strong>{{ metrics.trial }}</strong></a>
+  <a href="?state=ending#customers"><span>Ending</span><strong>{{ metrics.ending }}</strong></a>
+  <a href="?state=canceled#customers"><span>Canceled</span><strong>{{ metrics.canceled }}</strong></a>
+</nav>
+<p class="note">Monthly totals use the recorded prices of paid plans set to renew, before fees. Ending plans keep access until expiry. Local previews are excluded.</p>
+<div class="overview card">
+  <section>
+    <h2>Trial setup</h2>
+    {% if metrics.trial %}
+      <progress value="{{ diag.linked }}" max="{{ metrics.trial }}" aria-label="Trials with a linked PC">{{ diag.linked }} of {{ metrics.trial }}</progress>
+    {% else %}
+      <p class="note">No current trials</p>
+    {% endif %}
+    <a href="?state=linked#customers">With a linked PC <b>{{ diag.linked }}</b></a>
+    <a href="?state=unlinked#customers">No PC linked <b>{{ diag.unlinked }}</b></a>
+    <a href="?state=expiring#customers">Ends within 48 hours <b>{{ diag.expiring }}</b></a>
+  </section>
+  <section>
+    <h2>Account review</h2>
+    <a href="?state=arrears#customers">Past due or unpaid <b>{{ diag.arrears }}</b></a>
+    <a href="?state=missing#customers">Missing license <b>{{ diag.missing }}</b></a>
+    <a href="?state=mail#customers">Instructions queued <b>{{ diag.mail }}</b></a>
+    <a href="?state=links#customers">Activation review <b>{{ diag.links }}</b></a>
+  </section>
+  <section>
+    <h2>Billing checks</h2>
+    <a href="?state=sync#customers">Sync failures <b>{{ diag.sync }}</b></a>
+    <a href="?state=overdue#customers">Over 10 minutes late <b>{{ diag.overdue }}</b></a>
+    <div>Webhooks · 24h <b>{{ diag.webhooks }}</b></div>
+    <div>Last sync <b>{{ diag.last_sync|date:"M j, H:i"|default:"—" }}</b></div>
+  </section>
+  <details>
+    <summary>Deployment checks{% if checkout_paused %}<span>New checkout sessions paused</span>{% endif %}{% if not diag.release %}<span>Check release</span>{% endif %}{% if not diag.checkout_configured %}<span>Check Stripe settings</span>{% endif %}{% if diag.retry %}<span>Billing email retries · {{ diag.retry }}</span>{% endif %}</summary>
+    <dl>
+      <dt>Windows release</dt><dd>{% if diag.release %}Origin and file hashes match.{% else %}Checkout is blocked. Check the installer, source archive and release manifest.{% endif %}</dd>
+      <dt>Stripe settings</dt><dd>{% if diag.checkout_configured %}API key, webhook secret and USD price are set. Validate them in Stripe.{% else %}Configure the API key, webhook secret and USD price before checkout.{% endif %}</dd>
+      <dt>Latest webhook</dt><dd>{{ diag.last_webhook|date:"Y-m-d H:i:s T"|default:"No receipt on file" }}</dd>
+      <dt>Billing email</dt><dd class="queue"><a href="?state=notice#customers">Due now <b>{{ diag.notice }}</b></a><a href="?state=retry#customers">Pending after a failed send <b>{{ diag.retry }}</b></a></dd>
+    </dl>
+    <p class="note">Only unique Stripe receipts for recognized customers are counted. Webhooks and scheduled checks both update the last sync. Check worker logs if the queue builds up.</p>
+  </details>
+</div>
+<div class="tools" id="customers">
+  <h2>{{ heading }} <span class="count">{{ page.paginator.count }}</span></h2>
+  <form method="post" action="{% url 'operations:index' %}#customers" class="search">
+    {% csrf_token %}
+    <select name="state" aria-label="Customer filter">
+      {% for key, label in filters.items %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <input aria-label="Search by email, account number or Stripe ID" placeholder="Email, account number or Stripe ID" type="search" name="q" maxlength="254" value="{{ q }}" autocomplete="off">
+    <button>Search</button>
+    {% if q or status %}<a href="{% url 'operations:index' %}#customers">Reset</a>{% endif %}
+  </form>
+</div>
+{% if status == "links" %}
+<p class="note">Today in UTC, these customers linked at least twice their PC allowance or hit the limit four times. Reinstalls and shared computers can explain a spike. Verify with the customer before taking action.</p>
+{% elif status == "missing" %}
+<p class="note">These paid or trial subscriptions have time remaining but no license record. Verify billing and the last Stripe sync before contacting the customer.</p>
+{% elif status == "unlinked" %}
+<p class="note">These customers currently have no linked PC. Some may have previously unlinked one. Check whether their instructions are queued.</p>
+{% elif status == "expiring" %}
+<p class="note">Sorted by trial expiry, soonest first. Renewal off means the customer has already scheduled cancellation.</p>
+{% elif status == "arrears" %}
+<p class="note">Check invoices and retry settings in Stripe. Customers can update their payment method through the billing portal.</p>
+{% elif status == "sync" or status == "overdue" %}
+<p class="note">Check the customer’s last successful sync, retry deadline and worker logs. Failed syncs can also be scheduled for a later retry.</p>
+{% elif status == "mail" %}
+<p class="note">The email worker handles these instructions. Check delivery logs if the queue persists. An empty queue does not confirm inbox delivery.</p>
+{% elif status == "notice" or status == "retry" %}
+<p class="note">Check the due time on the customer record and the worker logs. Pending retries can be scheduled for later.</p>
+{% endif %}
+<div class="card table">
+  <table>
+    <thead><tr><th>Customer</th><th>Access</th><th>Monthly rate</th><th>PCs</th><th>{% if status == "overdue" or status == "sync" %}Check due{% else %}Access until{% endif %} · UTC</th></tr></thead>
+    <tbody>
+      {% for person in page %}
+      <tr>
+        <td data-col="Customer"><a href="{% url 'operations:customer' person.pk %}">{{ person.email|default:"View account" }}</a><small>#{{ person.pk }}</small></td>
+        <td data-col="Access"><span class="status" data-state="{{ person.plan_state }}">{{ person.plan_state }}</span>
+          {% if person.subscription.cancel_at_period_end %}<small>Renewal off</small>{% endif %}{% if not person.is_active %}<small>Sign-in disabled</small>{% endif %}</td>
+        <td data-col="Monthly rate">{{ person.monthly_rate }}</td>
+        <td data-col="PCs">{{ person.device_count }}</td>
+        {% if status == "overdue" or status == "sync" %}
+          <td data-col="Check due · UTC">{{ person.subscription.next_reconcile_at|date:"Y-m-d H:i"|default:"—" }}</td>
+        {% else %}
+          <td data-col="Access until · UTC">{{ person.subscription.expires_at|date:"Y-m-d H:i"|default:"—" }}</td>
+        {% endif %}
+      </tr>
+      {% empty %}<tr><td class="empty" colspan="5">{% if q or status %}No customers match this search.{% else %}Customer records appear after email verification.{% endif %}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if page.has_other_pages %}
+<form class="paging" method="post" action="{% url 'operations:index' %}#customers">
+  {% csrf_token %}<input type="hidden" name="q" value="{{ q }}">
+  <input type="hidden" name="state" value="{{ status }}">
+  {% if page.has_previous %}<button class="minor" name="page" value="{{ page.previous_page_number }}">Previous</button>{% endif %}
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<button class="minor" name="page" value="{{ page.next_page_number }}">Next</button>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

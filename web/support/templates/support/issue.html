@@ -1,0 +1,13 @@
+{% if issue %}
+<p role="alert" class="help-error">
+  {% if issue == "private" %}
+    {% if th %}พบข้อมูลที่อาจเป็นความลับ เราล้างช่องนั้นให้แล้ว กรุณาเขียนใหม่โดยไม่ใส่รหัส ตัวเลขยาว หรือข้อมูลส่วนตัว{% else %}We cleared a field that looked like it contained private information. Please rewrite it without codes, long numbers or secrets.{% endif %}
+  {% elif issue == "limit" %}
+    {% if th %}ส่งคำขอถี่เกินไป กรุณาลองอีกครั้งใน{% if ticket %} 10 นาที{% else %} 1 ชั่วโมง{% endif %}{% else %}Too many requests. Please try again in {% if ticket %}10 minutes{% else %}an hour{% endif %}.{% endif %}
+  {% elif issue == "closed" %}
+    {% if th %}คำขอนี้ถูกปิดแล้ว จึงส่งข้อความไม่ได้{% else %}This ticket was closed. Your message was not sent.{% endif %}
+  {% else %}
+    {% if th %}{% if not ticket %}เลือกหมวดหมู่และใส่หัวข้อไม่เกิน 120 ตัวอักษร {% endif %}กรุณากรอกข้อความไม่เกิน 3,000 ตัวอักษร{% else %}{% if not ticket %}Choose a topic and enter a subject of up to 120 characters. {% endif %}Enter a message of up to 3,000 characters.{% endif %}
+  {% endif %}
+</p>
+{% endif %}

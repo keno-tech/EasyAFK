@@ -1,0 +1,10 @@
+<div>
+  <label for="help-body">{% if ticket %}{% if staff %}{% if th %}ตอบกลับในนามทีมงาน{% else %}Reply as support{% endif %}{% elif th %}ข้อความตอบกลับ{% else %}Your reply{% endif %}
+    {% elif th %}รายละเอียดปัญหา{% else %}What happened?{% endif %}</label>
+  <p id="help-safety" class="help-meta">
+    {% if not ticket %}{% if th %}ระบุรุ่น Windows ขั้นตอนที่ทำ และสรุปข้อความผิดพลาด{% else %}Include your Windows version, what you tried and a short summary of the error.{% endif %}{% endif %}
+    {% if th %}ห้ามส่งคีย์ รหัสผ่าน รหัสเข้าสู่ระบบ คุกกี้ ข้อมูลบัตร หรือไฟล์บันทึก{% else %}Never share keys, passwords, sign-in codes, cookies, card details or logs.{% endif %}
+  </p>
+  <textarea name="body" id="help-body" maxlength="3000" rows="{% if ticket %}4{% else %}7{% endif %}" required dir="auto" aria-describedby="help-safety help-size">{{ draft.body }}</textarea>
+  <p class="help-meta" id="help-size">{% if th %}ข้อความเท่านั้น สูงสุด 3,000 ตัวอักษร{% else %}Plain text only · 3,000 characters maximum{% endif %}</p>
+</div>

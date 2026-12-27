@@ -1,0 +1,93 @@
+{% extends "shell.html" %}
+{% load static %}
+{% block title %}{% if th %}ดาวน์โหลดสำหรับ Windows{% else %}Download for Windows{% endif %} · EasyAFK Pro{% endblock %}
+{% block workspace %}
+<header class="package">
+  <div class="stack">
+    <p class="eyebrow">{% if th %}ดาวน์โหลด{% else %}Download{% endif %}</p>
+    <h1>EasyAFK Pro {% if th %}สำหรับ{% else %}for{% endif %} Windows</h1>
+    {% if user.is_authenticated and plan %}
+      <p class="muted">{% if th %}ใช้ตัวติดตั้งนี้เพื่อติดตั้งครั้งแรกหรืออัปเดต Pro เลือกภาษาไทยหรืออังกฤษได้ก่อนเริ่มติดตั้ง{% else %}Use this installer for a new PC or a Pro update. Choose English or Thai before you start setup.{% endif %}</p>
+      {% if windows %}
+        <a class="button primary" href="/download/windows/">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          <span>{% if th %}ดาวน์โหลด{% else %}Download{% endif %} EasyAFKSetup.exe</span>
+        </a>
+        <div>
+          {% if version %}<p class="hint">EasyAFK Pro · v{{ version }}</p>{% endif %}
+          {% if local_build %}<p class="hint">{% if th %}รุ่นทดสอบในเครื่อง ห้ามนำไปแจกจ่าย{% else %}Local test build · do not distribute{% endif %}</p>{% endif %}
+          <details>
+            <summary>{% if th %}ตรวจสอบไฟล์ติดตั้ง{% else %}Verify installer{% endif %}</summary>
+            <p class="hint">{% if th %}ใช้ PowerShell คำนวณค่า SHA-256 และเปรียบเทียบกับค่าด้านล่าง{% else %}In the download folder, run this PowerShell command and compare the SHA-256 value.{% endif %}</p>
+            <p><code>Get-FileHash .\EasyAFKSetup.exe</code></p>
+            <p><code>{{ checksum }}</code></p>
+          </details>
+        </div>
+      {% else %}
+        <p class="notice">{% if th %}ตัวติดตั้ง Windows ยังไม่พร้อมให้ดาวน์โหลด กรุณาติดต่อ{% else %}The Windows installer is currently unavailable. Contact{% endif %} <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+      {% endif %}
+      {% if source %}
+        <div class="hint">
+          <a href="/download/source/">EasyAFK-Pro-Source.zip</a>
+          <p>{% if th %}ซอร์สโค้ดตามสัญญาอนุญาต GPL สำหรับรุ่นนี้ รวมอยู่ในแผนแล้ว{% else %}Corresponding GPL source for this release, included at no extra cost.{% endif %}</p>
+        </div>
+      {% endif %}
+    {% else %}
+      <p class="muted">{% if th %}ดาวน์โหลดตัวติดตั้งและซอร์สโค้ดได้ระหว่างทดลองใช้หรือเป็นสมาชิก Pro ใช้คีย์เดียวกันเปิดใช้งานได้สูงสุด {{ device_limit }} เครื่อง{% else %}An active trial or subscription includes the Windows installer and its source code. Use one key to activate Pro on up to {{ device_limit }} PC{{ device_limit|pluralize }}.{% endif %}</p>
+      <div class="actions">
+        {% if user.is_authenticated %}
+          <a class="button primary" href="/account/">{% if th %}ดูแผนสมาชิก{% else %}View subscription options{% endif %}</a>
+        {% else %}
+          <a class="button primary" href="/login/">{% if th %}เข้าสู่ระบบ EasyAFK{% else %}Sign in to EasyAFK{% endif %}</a>
+        {% endif %}
+        <a href="#requirements">{% if th %}ตรวจสอบความต้องการของระบบ{% else %}Check requirements{% endif %}</a>
+      </div>
+    {% endif %}
+  </div>
+  <div class="monitor" aria-hidden="true">
+    <img src="{% static 'site/dusk.png' %}" alt="" width="1920" height="819">
+    <svg viewBox="0 0 320 36" fill="none"><path fill="#252c41" stroke="#48506b" d="M140 0h40l3 25 32 6v3H105v-3l32-6z"/><path stroke="#707c99" d="M105 31h110"/><path stroke="#0b0d1b" stroke-width="5" d="M140 3h40"/></svg>
+  </div>
+</header>
+{% if user.is_authenticated and plan %}
+  <aside class="update-note">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.8 6m.8-12v6h-6M12 16V8m-3 3 3-3 3 3"/></svg>
+    <p>{% if th %}<strong>อัปเดต Pro ด้วยตนเอง</strong> เมื่อแดชบอร์ดแจ้งว่ามีรุ่นใหม่ ให้จบเซสชันที่ใช้งานอยู่ ปิดตัวโปรแกรม แล้วดาวน์โหลดและเรียกใช้ตัวติดตั้งล่าสุดจากหน้านี้ โปรแกรมจะไม่ติดตั้งอัปเดตให้อัตโนมัติ{% else %}<strong>Updating Pro?</strong> When the dashboard announces a release, finish your sessions, close the launcher and run the latest installer from this page. Pro updates are installed manually.{% endif %}</p>
+  </aside>
+{% endif %}
+<div class="installation{% if user.is_authenticated and plan %} with-guide{% endif %}">
+  <section id="requirements">
+    <h2>{% if th %}ความต้องการของระบบ{% else %}System requirements{% endif %}</h2>
+    <dl class="specs">
+      <div><dt>{% if th %}ระบบปฏิบัติการ{% else %}Operating system{% endif %}</dt><dd>Windows 11 {% if th %}หรือ{% else %}or{% endif %} Windows 10 22H2 (x64)</dd></div>
+      <div><dt>{% if th %}ซอฟต์แวร์{% else %}Software{% endif %}</dt><dd>{% if th %}WSL 2 รุ่นล่าสุด, .NET Framework 4.8 และ Edge WebView2{% else %}Up-to-date WSL 2, .NET Framework 4.8 and Edge WebView2{% endif %}</dd></div>
+      <div><dt>{% if th %}ฮาร์ดแวร์{% else %}Hardware{% endif %}</dt><dd>{% if th %}เปิดใช้งาน Virtualization และมีพื้นที่ว่างอย่างน้อย 20 GiB{% else %}Virtualization enabled and at least 20 GiB of free disk space{% endif %}</dd></div>
+      <div><dt>{% if th %}อินเทอร์เน็ต{% else %}Internet{% endif %}</dt><dd>{% if th %}ติดตั้งครั้งแรกต้องดาวน์โหลดหลาย GB และต้องออนไลน์เพื่อตรวจสอบสิทธิ์ Pro{% else %}Several GB for initial setup, then an active connection for Pro verification{% endif %}</dd></div>
+    </dl>
+    <p class="risk">{% if th %}ตัวติดตั้งยังไม่มีลายเซ็นดิจิทัลของ Windows นโยบายความปลอดภัยของเครื่องอาจไม่อนุญาตให้เปิดโปรแกรม{% else %}The installer is unsigned. Windows security policies may prevent it from running.{% endif %}</p>
+    <details class="setup-effects" open>
+      <summary>{% if th %}สิ่งที่เปลี่ยนแปลงในเครื่อง{% else %}What changes on my PC?{% endif %}</summary>
+      <p class="hint">{% if th %}ตัวติดตั้งจะตั้งค่า Ubuntu และ Docker แยกใน WSL 2 เมื่อเปิดโปรแกรม EasyAFK อาจสร้างพื้นที่สลับข้อมูลแบบเข้ารหัสเพิ่มสูงสุด 24 GiB และปิดพื้นที่สลับข้อมูลปกติของ WSL ทุกดิสทริบิวชันจนกว่าจะรีสตาร์ต WSL{% else %}Setup installs Ubuntu and Docker in a dedicated WSL 2 distribution. At startup, EasyAFK may allocate up to 24 GiB of encrypted swap and disable standard swap for all WSL distributions until WSL restarts.{% endif %}</p>
+    </details>
+  </section>
+  {% if user.is_authenticated and plan %}
+    <section class="guide">
+      <h2>{% if th %}ติดตั้งและเปิดใช้งาน{% else %}Install and activate{% endif %}</h2>
+      <ol class="steps" role="list">
+        {% if th %}
+          <li><strong>เปิด <code>EasyAFKSetup.exe</code></strong> เลือก <b>ไทย</b> หากต้องการเปลี่ยนภาษา แล้วเลือก <b>ติดตั้ง</b> โปรแกรมจะสร้าง EasyAFK ในเครื่อง Windows อาจขอสิทธิ์ผู้ดูแลระบบ หากต้องรีสตาร์ต ให้เปิด EasyAFK Pro จากเดสก์ท็อปอีกครั้ง</li>
+          <li><strong>เปิดตัวโปรแกรมทิ้งไว้</strong> รอให้แดชบอร์ดเปิดที่ <code>127.0.0.1:8765</code> ในเบราว์เซอร์ หากต้องการเปิดอีกครั้ง ให้เลือก <b>เปิดแดชบอร์ด</b></li>
+          <li><strong>เปิดใช้งานเครื่องนี้</strong> ไปที่<a href="/account/">บัญชี EasyAFK</a> เลือก <b>แสดงคีย์</b> คัดลอกคีย์ไปวางในแดชบอร์ด แล้วเลือก <b>เปิดใช้งาน Pro</b></li>
+          <li><strong>เพิ่มบัญชีสำหรับทดสอบ</strong> เมื่อได้รับอนุญาตแล้ว เลือก <b>เพิ่มบัญชี</b> เข้าสู่ระบบในหน้า Roblox ที่เปิดในหน้าต่างแยก เลือกเกมแล้วกด <b>เริ่ม</b> อย่ากรอกรหัสผ่านหรือคุกกี้ Roblox ในเว็บไซต์นี้</li>
+        {% else %}
+          <li><strong>Open <code>EasyAFKSetup.exe</code></strong> and choose <b>Install</b>. EasyAFK builds locally. Windows may ask for administrator approval. After a restart, reopen EasyAFK Pro from your desktop.</li>
+          <li><strong>Keep the launcher open.</strong> Wait for your browser to open the dashboard at <code>127.0.0.1:8765</code>. Choose <b>Open dashboard</b> to return to it later.</li>
+          <li><strong>Activate this PC.</strong> In <a href="/account/">your EasyAFK account</a>, select <b>Show key</b>. Copy your key, paste it into the local dashboard and choose <b>Activate Pro</b>.</li>
+          <li><strong>Add a test account.</strong> For authorized testing, choose <b>Add account</b>. Sign in on the Roblox page in the separate window. Pick a game and choose <b>Start</b>. Never enter Roblox passwords or cookies on this site.</li>
+        {% endif %}
+      </ol>
+      <p class="risk">{% if th %}EasyAFK ไม่ใช่ผลิตภัณฑ์ของ Roblox หาก Roblox ปฏิเสธการเชื่อมต่อ ให้หยุดใช้งานและอ่าน<a href="/terms/#roblox">ข้อจำกัดการใช้งาน</a>{% else %}EasyAFK is unofficial. If Roblox declines the session, stop and review the <a href="/terms/#roblox">usage restrictions</a>.{% endif %}</p>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

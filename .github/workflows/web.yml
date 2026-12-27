@@ -1,0 +1,125 @@
+name: Web
+
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: Public HTTPS origin for the paid EasyAFK Windows installer
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['web/**', 'windows/**', 'dashboard/**', 'scripts/package-pro.py', 'scripts/sign-pro.ps1', 'scripts/test-sign-pro.py', 'scripts/test-license.py', '.github/workflows/web.yml']
+  pull_request:
+    paths: ['web/**', 'windows/**', 'dashboard/**', 'scripts/package-pro.py', 'scripts/sign-pro.ps1', 'scripts/test-sign-pro.py', 'scripts/test-license.py', '.github/workflows/web.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify desktop editions
+        shell: powershell
+        run: |
+          python -B scripts/test-license.py
+          if ($LASTEXITCODE) { exit 1 }
+          python -B scripts/test-sign-pro.py -v
+          if ($LASTEXITCODE) { exit 1 }
+          ./windows/test-pro-build.ps1
+      - name: Package the Windows launcher and corresponding source
+        env:
+          ORIGIN: ${{ inputs.origin || 'https://app.example.test' }}
+        run: python -B scripts/package-pro.py --origin "$env:ORIGIN"
+      - name: Check signing inputs without using a certificate
+        shell: powershell
+        run: ./scripts/sign-pro.ps1 -WhatIf -Thumbprint ('0' * 40) -TimestampUrl https://timestamp.example.invalid/
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: EasyAFK-Pro-Windows
+          path: web/downloads/
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+        shell: bash
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: easyafk
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d easyafk"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.9"
+          python-version: "3.13"
+      - name: Test against PostgreSQL with offline billing fixtures
+        env:
+          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/easyafk
+        run: |
+          uv run --locked python manage.py makemigrations --check --dry-run
+          uv run --locked python manage.py test
+          uv run --locked python -B ../scripts/test-license.py
+          uv run --locked python -B infra/test_ops.py
+      - name: Test the storefront, subscriber account, staff portal and support in Chrome
+        env:
+          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/easyafk
+        run: uv run --locked --with playwright python manage.py test browser_smoke operations.browser_smoke preferences.browser_smoke support.browser_smoke
+      - name: Smoke test production startup and private downloads
+        env:
+          SITE_URL: https://app.example.test
+          EMAIL_HOST: smtp.example.invalid
+          EMAIL_HOST_USER: ci
+          EMAIL_HOST_PASSWORD: ci-only
+          DEFAULT_FROM_EMAIL: ci@example.test
+          SUPPORT_EMAIL: support@example.test
+          STRIPE_SECRET_KEY: sk_test_offline
+          STRIPE_WEBHOOK_SECRET: whsec_offline
+          STRIPE_PRICE_USD: price_usd
+        run: |
+          export DJANGO_SECRET_KEY="$(openssl rand -hex 32)"
+          export LICENSE_SECRET="$(openssl rand -hex 32)"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          export DB_PASSWORD="$(openssl rand -hex 32)"
+          mkdir -p downloads
+          docker compose build web
+          trap 'docker compose logs --tail 100' ERR
+          docker compose up -d --wait --wait-timeout 150
+          docker compose exec -T web python manage.py migrate --check
+          docker compose exec -T web sh -ec '
+            test "$(id -u)" -ne 0
+            test -s staticfiles/staticfiles.json
+            test ! -e local_demo.py
+            test ! -w downloads
+          '
+          for variant in windows source; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: app.example.test' \
+              -H 'X-Forwarded-Proto: https' "http://127.0.0.1:8000/download/$variant/")
+            test "$status" = 302
+          done

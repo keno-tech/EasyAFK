@@ -16,3 +16,6 @@ logs/
 **/supervisor-state.json
 **/*.log
 .envrc
+web/
+**/__pycache__/
+dashboard/service-url.txt

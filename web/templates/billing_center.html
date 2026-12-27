@@ -1,0 +1,95 @@
+{% extends "shell.html" %}
+{% load tz %}
+{% block title %}{% if th %}การชำระเงิน{% else %}Billing{% endif %} · EasyAFK Pro{% endblock %}
+{% block workspace %}
+<header class="row account-head">
+  <div>
+    <h1>{% if th %}การชำระเงิน{% else %}Billing{% endif %}</h1>
+    <p class="muted"><bdi>{{ user.email }}</bdi></p>
+  </div>
+  {% if customer %}
+    <form method="post" action="/billing/portal/">{% csrf_token %}
+      <button class="button primary">{% if th %}จัดการผ่าน Stripe{% else %}Manage in Stripe{% endif %} ↗</button>
+    </form>
+  {% endif %}
+</header>
+{% include "account_nav.html" with page="billing" %}
+{% if demo %}
+  <section class="notice stack sandbox">
+    <h2>{% if th %}ทดลองเปลี่ยนสถานะสมาชิก{% else %}Try a billing scenario{% endif %}</h2>
+    <p>{% if th %}เฉพาะบัญชีตัวอย่าง ไม่มีการชำระเงินจริง เมื่อการชำระเงินล้มเหลวหรือสิ้นสุดสมาชิก ระบบจะยกเลิกคีย์และนำเครื่องออกจากบัญชีตัวอย่าง{% else %}Local demo only. No charges or emails. A failed payment or ended plan removes this demo’s key, linked PCs and backup.{% endif %}</p>
+    <form method="post" action="/preview/billing/" class="actions">{% csrf_token %}
+      <button class="button small" name="action" value="trialing">{% if th %}ทดลองฟรี{% else %}Free trial{% endif %}</button>
+      <button class="button small" name="action" value="active">{% if th %}ชำระแล้ว{% else %}Payment received{% endif %}</button>
+      <button class="button small" name="action" value="ending">{% if th %}ยกเลิกเมื่อครบรอบ{% else %}Cancel at renewal{% endif %}</button>
+      <button class="button small" name="action" value="past_due">{% if th %}จ่ายไม่สำเร็จ{% else %}Payment failed{% endif %}</button>
+      <button class="button small" name="action" value="canceled">{% if th %}หมดสิทธิ์{% else %}Plan ended{% endif %}</button>
+    </form>
+  </section>
+{% endif %}
+<div class="center-grid">
+  <section class="panel stack plan">
+    <div class="row"><h2>EasyAFK Pro</h2><span class="state {% if not access %}attention{% endif %}">{{ billing_state }}</span></div>
+    {% if access %}
+      <p class="amount">{% if monthly %}{% if row.currency == 'usd' %}${% elif row.currency == 'thb' %}฿{% endif %}{{ monthly }}{% else %}—{% endif %} <span>{{ row.currency|upper }} / {% if th %}เดือน{% else %}month{% endif %}</span></p>
+      <div class="renewal">
+        <p class="hint">{% if row.cancel_at_period_end or demo %}{% if th %}ใช้ได้ถึง{% else %}Access ends{% endif %}{% elif row.status == 'trialing' %}{% if th %}ชำระครั้งแรก{% else %}First charge{% endif %}{% elif th %}ต่ออายุครั้งถัดไป{% else %}Next renewal{% endif %}</p>
+        <time datetime="{{ row.expires_at|utc|date:'c' }}">{{ row.expires_at|utc|date:"j M Y H:i" }} UTC</time>
+      </div>
+      {% if row.cancel_at_period_end %}
+        <p class="muted">{% if th %}ยกเลิกการต่ออายุแล้ว คุณยังใช้ Pro ได้จนถึงวันที่แสดง{% else %}Renewal is off. You can use Pro until the date shown above.{% endif %}</p>
+      {% elif not demo %}
+        <p class="muted">{% if th %}เปลี่ยนบัตรหรือยกเลิกใน Stripe ก่อนวันเรียกเก็บเงินครั้งถัดไป{% else %}Update your card or cancel in Stripe before your next charge.{% endif %}</p>
+      {% endif %}
+    {% elif needs_payment %}
+      <p>{% if th %}สิทธิ์ Pro ถูกระงับชั่วคราว ตรวจสอบบัตรหรือชำระใบแจ้งหนี้ที่ค้างใน Stripe แล้วตรวจสอบสถานะอีกครั้ง{% else %}Pro access is paused. Update your card or pay the open invoice in Stripe, then check your subscription again.{% endif %}</p>
+    {% elif needs_support %}
+      <p>{% if th %}ทีมงานต้องตรวจสอบธุรกรรมนี้ กรุณาติดต่อฝ่ายสนับสนุนก่อนสมัครใหม่{% else %}This payment needs a review. Contact support before starting another subscription.{% endif %}</p>
+      <a href="/help/new/">{% if th %}ขอความช่วยเหลือ{% else %}Contact support{% endif %} →</a>
+    {% elif pending_payment %}
+      <p>{% if th %}กำลังรอ Stripe ยืนยัน โปรดดำเนินการชำระเงินให้เสร็จแล้วตรวจสอบสถานะอีกครั้ง{% else %}Waiting for Stripe confirmation. Finish checkout and check your subscription again.{% endif %}</p>
+    {% elif can_join %}
+      <p class="muted">{% if th %}สมาชิก Pro ราคา {{ price_usd }} ดอลลาร์สหรัฐต่อเดือน ใช้ได้สูงสุด {{ device_limit }} เครื่อง{% else %}Pro costs {{ price_usd }} USD per month for up to {{ device_limit }} PCs.{% endif %}</p>
+    {% else %}
+      <p>{% if th %}สิทธิ์ใช้งานหยุดชั่วคราว กรุณาตรวจสอบสถานะหรือติดต่อทีมงาน{% else %}Access is on hold. Check your subscription or contact support.{% endif %}</p>
+    {% endif %}
+    {% if customer %}
+      <form action="/account/billing/sync/" method="post">{% csrf_token %}
+        <button class="button small">{% if th %}ตรวจสอบกับ Stripe อีกครั้ง{% else %}Check with Stripe{% endif %}</button>
+      </form>
+    {% endif %}
+    <a href="/account/">{% if can_join and not demo %}{% if th %}ดูแผนสมาชิก{% else %}View plan{% endif %}{% elif th %}กลับไปหน้าบัญชี{% else %}Back to account{% endif %} →</a>
+  </section>
+  <section class="panel stack">
+    <h2>{% if th %}ใบแจ้งหนี้{% else %}Invoices{% endif %}</h2>
+    {% if customer %}
+      <p class="muted">{% if th %}ดูใบแจ้งหนี้ล่าสุดสูงสุด 12 รายการจาก Stripe เลือกใบแจ้งหนี้เพื่อดาวน์โหลดเอกสารหรือชำระยอดค้าง{% else %}View up to 12 recent Stripe invoices. Open one to download a copy or pay an outstanding balance.{% endif %}</p>
+      {% if invoice_error %}<p role="alert" class="problem">{% if th %}โหลดใบแจ้งหนี้ไม่สำเร็จ ลองอีกครั้งหรือเปิด Stripe{% else %}Invoices are unavailable. Try again or open Stripe.{% endif %}</p>{% endif %}
+      {% if loaded %}
+        <ul class="history" role="list">
+        {% for receipt in receipts %}
+          <li>
+            <div class="row">
+              {% if receipt.url %}<a href="{{ receipt.url }}" rel="noreferrer noopener" target="_blank">{{ receipt.number }} ↗</a>{% else %}<strong>{{ receipt.number }}</strong>{% endif %}
+              <strong>{{ receipt.amount }}</strong>
+            </div>
+            <div class="row"><time datetime="{{ receipt.created|utc|date:'c' }}">{{ receipt.created|utc|date:"j M Y H:i" }} UTC</time><span>{{ receipt.status }}</span></div>
+          </li>
+        {% empty %}
+          <li>{% if th %}ยังไม่มีใบแจ้งหนี้ที่ออกแล้ว{% else %}No finalized invoices yet.{% endif %}</li>
+        {% endfor %}
+        </ul>
+      {% else %}
+        <form method="post" action="/account/billing/invoices/">{% csrf_token %}
+          <button class="button">{% if th %}ดูใบแจ้งหนี้ล่าสุด{% else %}Show recent invoices{% endif %}</button>
+        </form>
+      {% endif %}
+    {% elif demo %}
+      <p class="muted">{% if th %}บัญชีตัวอย่างไม่เรียกเก็บเงินและไม่ออกใบแจ้งหนี้{% else %}This demo account has no real charges or invoices.{% endif %}</p>
+    {% else %}
+      <p class="muted">{% if th %}หลังสมัครสมาชิก คุณจะดูใบแจ้งหนี้จาก Stripe ได้ที่นี่{% else %}Your Stripe invoices will appear here after you subscribe.{% endif %}</p>
+    {% endif %}
+    <a href="/help/#license">{% if th %}ความช่วยเหลือด้านการชำระเงิน{% else %}Billing help{% endif %} →</a>
+  </section>
+</div>
+{% endblock %}

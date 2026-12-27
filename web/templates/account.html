@@ -1,0 +1,227 @@
+{% extends 'shell.html' %}
+{% load tz %}
+{% block title %}{% if th %}บัญชีของฉัน{% else %}My account{% endif %} · EasyAFK Pro{% endblock %}
+{% block workspace %}
+<header class="row account-head">
+  <div>
+    <h1>{% if th %}บัญชีของฉัน{% else %}My account{% endif %}</h1>
+    <p class="muted"><bdi>{{ user.email }}</bdi></p>
+  </div>
+  {% if customer %}
+    <form action="/billing/portal/" method="post">{% csrf_token %}
+      <button class="button" type="submit">
+        {% if th %}จัดการการชำระเงิน{% else %}Manage billing{% endif %}
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+      </button>
+    </form>
+  {% endif %}
+</header>
+{% include "account_nav.html" with page="overview" %}
+{% if demo %}<div class="notice row"><span>{% if th %}โหมดทดสอบในเครื่อง ไม่มีการเรียกเก็บเงินหรือต่ออายุอัตโนมัติ{% else %}Local preview · No charges or automatic renewals{% endif %}</span>
+  <a href="/account/billing/">{% if th %}ทดลองเปลี่ยนสถานะสมาชิก{% else %}Try billing scenarios{% endif %} →</a>
+</div>{% endif %}
+{% if waiting %}
+  <section class="panel stack pending" data-waiting>
+    <h2>{% if th %}กำลังรอการยืนยันจาก Stripe{% else %}Waiting for Stripe confirmation{% endif %}</h2>
+    <p class="muted" role="status">{% if th %}เมื่อ Stripe ยืนยันการสมัครแล้ว คีย์และลิงก์ดาวน์โหลดจะปรากฏที่นี่{% else %}Your key and download link will appear here once Stripe confirms your subscription.{% endif %}</p>
+    <div class="actions">
+      {% if customer %}
+      <form action="/account/billing/sync/" method="post">{% csrf_token %}
+        <button class="button">{% if th %}ตรวจสอบกับ Stripe อีกครั้ง{% else %}Check with Stripe{% endif %}</button>
+      </form>
+      {% else %}
+      <a class="button" href="/account/">{% if th %}ตรวจสอบอีกครั้ง{% else %}Check again{% endif %}</a>
+      {% endif %}
+      <a href="/help/#license">{% if th %}ความช่วยเหลือเรื่องการชำระเงิน{% else %}Billing help{% endif %}</a>
+    </div>
+  </section>
+{% elif plan %}
+  <div class="plan-grid">
+    <section class="panel stack plan">
+      <div class="row">
+        <h2>
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="M2 10h20M6 15h4"/></svg>
+          {% if th %}แผนรายเดือน{% else %}Monthly plan{% endif %}
+        </h2>
+        <span class="state">{% if plan.status == 'trialing' %}{% if th %}ทดลองใช้ฟรี{% else %}Free trial{% endif %}{% elif th %}ใช้งานอยู่{% else %}Active{% endif %}</span>
+      </div>
+      <p class="amount">{% if plan_price %}{{ plan_price }}{% elif plan.currency == 'usd' %}{{ price_usd }}{% else %}—{% endif %} <span>{{ plan.currency|upper }} / {% if th %}เดือน{% else %}month{% endif %}</span></p>
+      <div class="renewal">
+        <p class="hint">
+          {% if plan.cancel_at_period_end or demo %}{% if th %}ใช้ได้ถึง{% else %}Access ends{% endif %}
+          {% elif plan.status == 'trialing' %}{% if th %}เรียกเก็บเงินครั้งแรก{% else %}First charge{% endif %}
+          {% elif th %}ต่ออายุครั้งถัดไป{% else %}Next renewal{% endif %}
+        </p>
+        <time datetime="{{ plan.expires_at|utc|date:'c' }}">{{ plan.expires_at|utc|date:"j M Y H:i" }} UTC</time>
+      </div>
+    </section>
+    <section class="panel stack activation">
+      <h2>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="7.5" cy="16.5" r="5.5"/><path d="m11.5 12.5 10-10M18 6l3 3m-6 0 2 2M6.5 17.5h.01"/></svg>
+        {% if th %}คีย์สำหรับเปิดใช้งาน{% else %}Activation key{% endif %}
+      </h2>
+      {% if license %}
+        <p class="muted">{% if th %}ใช้คีย์เดียวกันเพื่อเปิดใช้งาน Pro ในแดชบอร์ด EasyAFK บน Windows ได้สูงสุด {{ device_limit }} เครื่อง เก็บคีย์ไว้เป็นความลับ{% else %}Use one private key to activate Pro in the EasyAFK dashboard on up to {{ device_limit }} Windows PC{{ device_limit|pluralize }}.{% endif %}</p>
+        <div class="actions">
+          <form method="post" action="/account/key/">{% csrf_token %}
+            <button type="submit" class="button primary">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              {% if th %}แสดงคีย์{% else %}Show key{% endif %}
+            </button>
+          </form>
+          <a class="button" href="/download/">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+            {% if th %}ดาวน์โหลดสำหรับ Windows{% else %}Get the Windows app{% endif %}
+          </a>
+        </div>
+        <details>
+          <summary>{% if th %}เปลี่ยนคีย์ที่รั่วไหล{% else %}Replace a compromised key{% endif %}</summary>
+          <form method="post" action="/account/rotate/" class="stack danger-area">{% csrf_token %}
+            <label><input type="checkbox" name="confirm" value="yes" required> {% if th %}ฉันเข้าใจว่าคีย์เดิมจะใช้ไม่ได้ และต้องเปิดใช้งาน Pro ใหม่ทุกเครื่อง{% else %}I understand the old key will stop working and I’ll need to reactivate Pro on every PC.{% endif %}</label>
+            <button class="button small danger" type="submit">{% if th %}สร้างคีย์ใหม่{% else %}Replace key{% endif %}</button>
+          </form>
+        </details>
+      {% else %}
+        <p class="muted">{% if th %}ยังไม่มีคีย์สำหรับบัญชีนี้ โปรดรีเฟรชหน้านี้ หากยังไม่เห็นคีย์ ให้ติดต่อฝ่ายช่วยเหลือ{% else %}Your key isn’t available. Refresh this page and contact support if it’s still missing.{% endif %}</p>
+        <div class="actions"><a class="button" href="/account/">{% if th %}รีเฟรช{% else %}Refresh{% endif %}</a><a href="/help/new/">{% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %}</a></div>
+      {% endif %}
+    </section>
+  </div>
+  <section id="devices" data-version="{{ device_version }}">
+    <div class="row devices-head">
+      <h2>{% if th %}เครื่องที่เปิดใช้งาน{% else %}Activated PCs{% endif %} <span class="count">{{ devices|length }} / {{ device_limit }}</span></h2>
+      <form action="/account/#devices" method="get">
+        <button class="button small quiet" type="submit">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.8 6m.8-12v6h-6"/></svg>
+          {% if th %}รีเฟรช{% else %}Refresh{% endif %}
+        </button>
+      </form>
+    </div>
+    {% for item in devices %}
+      <article class="panel row machine">
+        <div class="identity">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 32 32"><rect x="2" y="4" width="28" height="19" rx="3"/><path d="M16 23v5m-6 0h12M7 18h3"/></svg>
+          <div>
+            <h3 dir="auto">{{ item.name }}</h3>
+            <p class="hint">{% if th %}เปิดใช้งานเมื่อ{% else %}Activated{% endif %}
+              <time datetime="{{ item.activated_at|utc|date:'c' }}">{{ item.activated_at|utc|date:"j M Y H:i" }} UTC</time>
+            </p>
+            {% if item.last_check_at and item.last_check_at != item.activated_at %}
+            <p class="hint">{% if th %}ตรวจสอบสิทธิ์ล่าสุดประมาณ{% else %}Last verified around{% endif %}
+              <time datetime="{{ item.last_check_at|utc|date:'c' }}">{{ item.last_check_at|utc|date:"j M Y H:i" }} UTC</time>
+            </p>
+            {% endif %}
+          </div>
+        </div>
+        <details>
+          <summary>{% if th %}จัดการเครื่องนี้{% else %}Manage PC{% endif %}</summary>
+          <div class="device-options stack">
+            <form method="post" action="/account/device/{{ item.pk }}/" class="actions">{% csrf_token %}
+              <label>{% if th %}ชื่อเครื่อง{% else %}PC name{% endif %}<input class="field" name="name" maxlength="64" value="{{ item.name }}" required></label>
+              <button class="button small" name="action" value="rename">{% if th %}บันทึก{% else %}Save{% endif %}</button>
+            </form>
+            <form method="post" action="/account/device/{{ item.pk }}/">{% csrf_token %}
+              <button class="button small danger" name="action" value="remove" data-confirm="{% if th %}ยกเลิกสิทธิ์ Pro บนเครื่องนี้เพื่อให้เปิดใช้งานเครื่องอื่นแทนได้ไหม{% else %}Deactivate Pro on this PC and free up a slot?{% endif %}">{% if th %}นำเครื่องออก{% else %}Remove PC{% endif %}</button>
+            </form>
+          </div>
+        </details>
+      </article>
+    {% empty %}
+      {% if license %}
+      <div class="panel empty">
+        <h3>{% if th %}เปิดใช้งานบนเครื่องแรก{% else %}Activate your first PC{% endif %}</h3>
+        <ol class="steps" role="list">
+          {% if th %}
+            <li><a href="/download/">ดาวน์โหลดตัวติดตั้ง</a> เปิด <code>EasyAFKSetup.exe</code> แล้วเลือก <strong>ติดตั้ง</strong></li>
+            <li>เปิดตัวโปรแกรมทิ้งไว้ เมื่อแดชบอร์ดเปิดขึ้น ให้กลับมาที่หน้านี้แล้วเลือก <strong>แสดงคีย์</strong></li>
+            <li>คัดลอกคีย์ไปวางในแดชบอร์ดบนเครื่องนี้ แล้วเลือก <strong>เปิดใช้งาน Pro</strong></li>
+          {% else %}
+            <li><a href="/download/">Download the installer</a>, open <code>EasyAFKSetup.exe</code> and choose <strong>Install</strong>.</li>
+            <li>Keep the launcher open. When the dashboard appears, return here and select <strong>Show key</strong>.</li>
+            <li>Paste your key into the dashboard on your PC and select <strong>Activate Pro</strong>.</li>
+          {% endif %}
+        </ol>
+      </div>
+      {% else %}
+        <p class="hint">{% if th %}คุณสามารถ<a href="/download/">ดาวน์โหลดตัวติดตั้ง Windows</a> ระหว่างรอคีย์ได้{% else %}You can <a href="/download/">download the Windows installer</a> while you wait for your key.{% endif %}</p>
+      {% endif %}
+    {% endfor %}
+    {% if devices %}
+      <p class="hint">
+        {% if devices|length >= device_limit %}<strong>{% if th %}เปิดใช้งานครบจำนวนแล้ว{% else %}All device slots are in use.{% endif %}</strong>{% endif %}
+        {% if th %}เมื่อต้องการย้ายเครื่อง ให้เลือก <strong>จัดการเครื่องนี้</strong> แล้วนำเครื่องเดิมออก จากนั้นใช้คีย์เดิมบนเครื่องใหม่ การนำเครื่องออกจะไม่ยกเลิกสมาชิก{% else %}To switch PCs, choose <strong>Manage PC</strong>, remove the old PC and use your key on the new one. Your subscription continues when you remove a PC.{% endif %}
+      </p>
+    {% endif %}
+  </section>
+{% elif can_subscribe and checkout_paused %}
+  <section class="panel stack">
+    <h2>{% if th %}ปิดรับสมาชิกใหม่ชั่วคราว{% else %}New subscriptions are temporarily paused{% endif %}</h2>
+    <p>{% if th %}หากชำระเงินแล้ว โปรดตรวจสอบสถานะที่หน้าการชำระเงิน สมาชิกเดิมยังใช้งานและจัดการแผนได้ตามปกติ{% else %}If you already paid, check your billing status. Existing subscribers can still use Pro and manage their plans.{% endif %}</p>
+    <div class="actions"><a class="button" href="/account/billing/">{% if th %}ดูการชำระเงิน{% else %}Review billing{% endif %}</a><a href="/help/new/">{% if th %}ขอความช่วยเหลือ{% else %}Contact support{% endif %}</a></div>
+  </section>
+{% elif can_subscribe %}
+  <section class="subscribe">
+    <div class="offer">
+      <p class="eyebrow">EasyAFK Pro</p>
+      <h2>{% if trial_used %}{% if th %}เปิดใช้งาน Pro อีกครั้ง{% else %}Reactivate Pro{% endif %}
+        {% elif th %}ทดลองใช้ฟรี {{ trial_days }} วัน{% else %}Try Pro free for {{ trial_days }} day{{ trial_days|pluralize }}{% endif %}</h2>
+      <p class="muted">{% if th %}จัดการบัญชีที่บันทึกไว้ เลือกเกม และเปิดเกมจากแดชบอร์ด EasyAFK บน Windows ได้สูงสุด {{ device_limit }} เครื่อง{% else %}Manage saved accounts, pick a game and launch it from the EasyAFK dashboard on up to {{ device_limit }} Windows PC{{ device_limit|pluralize }}.{% endif %}</p>
+      <ol class="steps" role="list">
+        {% if th %}
+          <li><strong>ยืนยันการสมัครผ่าน Stripe</strong> ระบบจะเรียกเก็บเงินเป็นดอลลาร์สหรัฐ</li>
+          <li><strong>ติดตั้ง EasyAFK</strong> เมื่อ Stripe ยืนยันแล้ว ลิงก์ดาวน์โหลดและคีย์จะปรากฏที่นี่</li>
+          <li><strong>เปิดใช้งาน Pro</strong> ด้วยคีย์ในแดชบอร์ดบนเครื่องของคุณ ต้องเชื่อมต่ออินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์</li>
+        {% else %}
+          <li><strong>Confirm your plan</strong> with Stripe. Billing is in US dollars.</li>
+          <li><strong>Install EasyAFK.</strong> Your download and key appear here after Stripe confirms your subscription.</li>
+          <li><strong>Activate Pro</strong> with your key in the local dashboard. Stay online so EasyAFK can verify access.</li>
+        {% endif %}
+      </ol>
+      <a href="/download/#requirements">{% if th %}ตรวจสอบความต้องการของระบบ{% else %}Check Windows requirements{% endif %}</a>
+    </div>
+    <form class="panel stack checkout" action="/billing/checkout/" method="post">
+      {% csrf_token %}
+      <input type="hidden" name="currency" value="usd">
+      <div>
+        <p class="eyebrow">{% if th %}ค่าบริการรายเดือน{% else %}Monthly subscription{% endif %}</p>
+        <p class="amount">{{ price_usd }} <span>USD / {% if th %}เดือน{% else %}month{% endif %}</span></p>
+        <p class="muted">{% if th %}บันทึกบัญชีเพิ่มได้โดยไม่มีค่าใช้จ่ายต่อบัญชี{% else %}Save more accounts at no extra cost.{% endif %}</p>
+      </div>
+      <p class="hint">
+        {% if th %}ต้องใช้บัตร {% if not trial_used %}ยกเลิกก่อนหมดช่วงทดลองใช้เพื่อไม่ให้ถูกเรียกเก็บเงิน หลังจากนั้น{% endif %}ระบบจะเรียกเก็บเงินทุกเดือนจนกว่าจะยกเลิกผ่าน Stripe
+        {% else %}Card required. {% if not trial_used %}Cancel before your trial ends to avoid the first charge. {% endif %}Billing renews monthly until you cancel through Stripe.{% endif %}
+      </p>
+      <aside class="risk">
+        {% if th %}
+          EasyAFK เป็นโปรแกรมอิสระที่ Roblox ไม่ได้รับรอง
+          <a href="https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account">กฎของ Roblox</a>
+          ห้ามเปิดหลายไคลเอนต์พร้อมกันบนเครื่องเดียวและห้ามใช้โปรแกรมเล่นเกมแทน บัญชีอาจถูกจำกัดหรือระงับ ใช้เฉพาะเมื่อได้รับอนุญาตเท่านั้น เราไม่รับประกันว่าเกมจะทำงานได้
+          <a href="/terms/">อ่านข้อกำหนด</a>
+        {% else %}
+          EasyAFK is unofficial and has no Roblox endorsement.
+          <a href="https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account">Roblox prohibits</a>
+          simultaneous clients on one device and automated play. Your account could be restricted or suspended. Use only with authorization. Game compatibility is not guaranteed.
+          <a href="/terms/">Read the terms</a>
+        {% endif %}
+      </aside>
+      {% if billing_ready %}
+        <button class="button primary" type="submit">{% if th %}ดำเนินการต่อด้วย Stripe{% else %}Continue to Stripe{% endif %}
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+        </button>
+      {% else %}
+        <p class="notice">{% if th %}ขณะนี้ยังไม่สามารถสมัครสมาชิกได้ กรุณาติดต่อ{% else %}Checkout is currently unavailable. For help, contact{% endif %} <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+      {% endif %}
+    </form>
+  </section>
+{% else %}
+  <section class="panel stack">
+    <h2>{{ billing_state }}</h2>
+    <p class="muted">
+      {% if needs_payment %}{% if th %}ตรวจสอบบัตรหรือใบแจ้งหนี้ที่ค้างชำระเพื่อใช้ Pro ต่อ{% else %}Check your payment method and any outstanding invoices to restore Pro access.{% endif %}
+      {% elif needs_support %}{% if th %}ติดต่อทีมงานเพื่อตรวจสอบธุรกรรมก่อนสมัครใหม่{% else %}Contact support to review this payment before subscribing again.{% endif %}
+      {% elif th %}ตรวจสอบสถานะสมาชิกอีกครั้งในหน้าการชำระเงิน{% else %}Check your subscription status again on the billing page.{% endif %}
+    </p>
+    <div class="actions"><a class="button" href="/account/billing/">{% if th %}ดูการชำระเงิน{% else %}Review billing{% endif %}</a><a href="/help/new/">{% if th %}ขอความช่วยเหลือ{% else %}Contact support{% endif %}</a></div>
+  </section>
+{% endif %}
+{% endblock %}

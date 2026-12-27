@@ -92,6 +92,7 @@ const state = {
 async function api(body, options = {}) {
   const response = await fetch('/api', {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json', 'X-Tonic': '1' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -104,6 +105,11 @@ async function api(body, options = {}) {
     return image;
   }
   const data = await response.json().catch(() => null);
+  if (data?.error && data.license) {
+    pro.update(data.license);
+    if (!['frame', 'look'].includes(body.op)) pro.open();
+    throw new Error(pro.needed);
+  }
   if (data && data.error) throw new Error(String(data.error));
   if (!response.ok || !data) throw new Error(`Dashboard server returned HTTP ${response.status}`);
   return data;
@@ -169,7 +175,14 @@ const formatTime = (at) => new Date(at).toLocaleTimeString([], {
   hour: '2-digit', minute: '2-digit', second: '2-digit',
 });
 
+const thaiStates = {
+  running: 'กำลังทำงาน', starting: 'กำลังเริ่ม', launching: 'กำลังเปิด', joining: 'กำลังเข้าร่วม',
+  in_game: 'อยู่ในเกม', idle: 'ว่าง', ready: 'พร้อม', shutting_down: 'กำลังปิด',
+  disconnected: 'ตัดการเชื่อมต่อ', connection_lost: 'ขาดการเชื่อมต่อ', stopped: 'ปิดแล้ว',
+};
+
 function formatState(value) {
+  if (dashboardLanguage.current === 'th' && Object.hasOwn(thaiStates, value)) return thaiStates[value];
   const text = String(value || 'unknown').replace(/[_-]+/g, ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -190,12 +203,12 @@ const STOPPED = {
 function clientStatus(client) {
   const plan = client.rejoin;
   if (!plan) return { text: formatState(client.state), tone: stateTone(client.state) };
-  if (plan.phase === 'trying') return { text: 'Rejoining…', tone: 'wait' };
+  if (plan.phase === 'trying') return { text: tr('Rejoining…', 'กำลังเข้าเกมอีกครั้ง…'), tone: 'wait' };
   if (plan.phase === 'stopped') {
     return { text: STOPPED[plan.reason] || `Ended by Roblox (${plan.code})`, tone: 'bad' };
   }
   const wait = plan.wait_s >= 90 ? `${Math.round(plan.wait_s / 60)} min` : `${plan.wait_s} s`;
-  return { text: plan.wait_s ? `Rejoining in ${wait}` : 'Waiting to rejoin', tone: 'wait' };
+  return { text: plan.wait_s ? `Rejoining in ${wait}` : tr('Waiting to rejoin', 'รอเข้าเกมอีกครั้ง'), tone: 'wait' };
 }
 
 const needsCheck = (client) => client.rejoin?.reason === 'security';
@@ -231,6 +244,7 @@ async function refreshList() {
     state.nativePrompt = Boolean(data.nativePrompt);
     state.canSignIn = Boolean(data.canSignIn);
     if (epoch === state.epoch) {
+      pro.update(data.license);
       state.accounts = Array.isArray(data.accounts) ? data.accounts : [];
       if (data.accountsProblem && data.accountsProblem !== state.accountsProblem) toast(data.accountsProblem, 'bad');
       state.accountsProblem = data.accountsProblem || null;
@@ -304,7 +318,7 @@ window.addEventListener('focus', () => { if (signInWaiter) refreshList(); });
 
 function setConnection(problem) {
   $('link').dataset.tone = problem ? 'bad' : 'good';
-  setText($('link'), problem ? 'Offline' : 'Connected');
+  setText($('link'), problem ? tr('Offline', 'ออฟไลน์') : tr('Connected', 'เชื่อมต่อแล้ว'));
   $('banner').hidden = !problem;
   if (problem) setText($('banner'), `Can't reach the dashboard server: ${problem}. Retrying every 3 seconds.`);
 }
@@ -446,6 +460,7 @@ async function applySettings(id, settings) {
 let turn = 0; // Goes up whenever control starts or stops, so late replies know they are out of date.
 
 async function takeControl(settings) {
+  if (pro.locked) return pro.open();
   const id = state.selectedId;
   const client = selected();
   if (!client || state.taking) return;
@@ -646,11 +661,11 @@ async function shutdownSelected() {
   const client = selected();
   if (!client) return;
   const confirmed = await confirmAction({
-    title: 'Shut down client?', text: `${client.name} will disconnect and stop.`,
-    accept: 'Shut down', cancel: 'Keep running', danger: true,
+    title: tr('Shut down client?', 'ปิดไคลเอนต์หรือไม่'), text: tr(`${client.name} will disconnect and stop.`, `ระบบจะตัดการเชื่อมต่อและปิด ${client.name}`),
+    accept: tr('Shut down', 'ปิดไคลเอนต์'), cancel: tr('Keep running', 'เปิดต่อ'), danger: true,
   });
   if (!confirmed || busy.has(client.id)) return;
-  if (await shutDown(client)) toast(`${client.name} is shutting down`);
+  if (await shutDown(client)) toast(tr(`${client.name} is shutting down`, `กำลังปิด ${client.name}`));
 }
 
 async function shutDown(client) {
@@ -676,8 +691,8 @@ const canShutDown = (client) => client.state !== 'shutting_down' && !busy.has(cl
 async function shutdownAll() {
   const names = state.clients.filter(canShutDown).map((client) => client.name).join(', ');
   const confirmed = await confirmAction({
-    title: 'Shut down all clients?', text: `${names} will disconnect and stop.`,
-    accept: 'Shut down all', cancel: 'Keep running', danger: true,
+    title: tr('Shut down all clients?', 'ปิดไคลเอนต์ทั้งหมดหรือไม่'), text: tr(`${names} will disconnect and stop.`, `ระบบจะตัดการเชื่อมต่อและปิด ${names}`),
+    accept: tr('Shut down all', 'ปิดทั้งหมด'), cancel: tr('Keep running', 'เปิดต่อ'), danger: true,
   });
   if (!confirmed) return;
   startQueue = [];
@@ -699,6 +714,7 @@ const startable = () => (state.canLaunch && state.nativePrompt ? state.profiles.
   && !(state.launch?.state === 'pending' && sameName(state.launch.name, profile.name))) : []);
 
 function startAll() {
+  if (pro.locked) return pro.open();
   if (startQueue.length) {
     startQueue = [];
     toast('The remaining accounts will not start.');
@@ -742,6 +758,7 @@ function selectClient(id) {
 }
 
 function setView(view) {
+  if (view === 'split' && pro.locked) return pro.open();
   if ((view !== 'overview' && !selected()) || (view === 'split' && state.view === 'split')) return;
   if (view === 'split') split.open();
   const leaving = state.view === 'split';
@@ -758,6 +775,7 @@ function setView(view) {
 let frameOrder = 0;
 
 async function fetchFrame(id, streams = 1) {
+  if (pro.locked) return;
   const waiting = framesInFlight.get(id) || 0;
   if (waiting >= streams) return;
   framesInFlight.set(id, waiting + 1);
@@ -1008,7 +1026,7 @@ function render() {
     button.setAttribute('aria-pressed', String(button.dataset.viewButton === state.view));
     if (button.dataset.viewButton !== 'overview') {
       button.disabled = !client;
-      button.title = client ? '' : 'Start a client to use this view';
+      button.title = client ? '' : tr('Start a client to use this view', 'เริ่มเกมเพื่อใช้มุมมองนี้');
     }
   }
   renderChecks();
@@ -1030,7 +1048,7 @@ const compareNames = (a, b) => a.name.localeCompare(b.name, undefined, { numeric
 const profileFor = (client) => (state.canLaunch && !client.demo
   && state.profiles.find((profile) => sameName(profile.name, client.name))) || null;
 const isRunning = (name) => state.clients.some((client) => !client.demo && sameName(client.name, name));
-const gameName = (place) => byPlace.get(place)?.name || 'Custom game';
+const gameName = (place) => byPlace.get(place)?.name || tr('Custom game', 'เกมที่กำหนดเอง');
 
 function clientPlace(client) {
   if (client.place_id != null) return String(client.place_id);
@@ -1094,10 +1112,10 @@ function renderAllButtons() {
   $('start-all').hidden = !overview || (!ready && !startQueue.length);
   $('start-all').classList.toggle('primary', !startQueue.length);
   $('start-all-icon').setAttribute('href', startQueue.length ? '#i-close' : '#i-play');
-  setText($('start-all-label'), startQueue.length ? `Stop starting (${startQueue.length} left)` : `Start all (${ready})`);
+  setText($('start-all-label'), startQueue.length ? `Stop starting (${startQueue.length} left)` : tr(`Start all (${ready})`, `เริ่มทั้งหมด (${ready})`));
   $('shutdown-all').hidden = !overview || !up;
   $('shutdown-all').disabled = !state.clients.some(canShutDown);
-  setText($('shutdown-all-label'), `Shut down all (${up})`);
+  setText($('shutdown-all-label'), tr(`Shut down all (${up})`, `ปิดทั้งหมด (${up})`));
 }
 
 function renderSelection(listed) {
@@ -1106,7 +1124,9 @@ function renderSelection(listed) {
   $('pick-all').checked = shown > 0 && shown === listed.length;
   $('pick-all').indeterminate = shown > 0 && shown < listed.length;
   $('bulk-bar').hidden = total === 0;
-  setText($('bulk-count'), `${total} selected${total > shown ? `, ${total - shown} not shown` : ''}`);
+  setText($('bulk-count'), tr(
+    `${total} selected${total > shown ? `, ${total - shown} not shown` : ''}`,
+    `เลือก ${total} บัญชี${total > shown ? ` (ซ่อนอยู่ ${total - shown})` : ''}`));
 }
 
 function pickAccounts(names, picked) {
@@ -1118,20 +1138,20 @@ function pickAccounts(names, picked) {
 function renderRosterEmpty(show, query) {
   $('roster-empty').hidden = !show;
   if (!show) return;
-  let title = 'No clients yet';
-  let text = 'Use the launch command to start one. It will appear here automatically.';
+  let title = tr('No clients yet', 'ยังไม่มีไคลเอนต์');
+  let text = tr('Use the launch command to start one. It will appear here automatically.', 'ใช้คำสั่งเปิดเกม แล้วไคลเอนต์จะปรากฏที่นี่');
   let action = '';
   if (query) {
-    [title, text, action] = ['No matches', 'Try another account, game or Place ID.', 'Clear search'];
+    [title, text, action] = [tr('No matches', 'ไม่พบผลลัพธ์'), tr('Try another account, game or Place ID.', 'ลองค้นหาบัญชี เกม หรือ Place ID อื่น'), tr('Clear search', 'ล้างการค้นหา')];
   } else if (state.filter !== 'all') {
-    title = state.filter === 'running' ? 'Nothing is running' : 'No other saved accounts';
-    text = state.filter === 'running' ? 'Started clients appear here automatically.' : 'Every saved account is already running.';
-    if (state.filter === 'stopped' && (!state.canLaunch || !state.profiles.length)) text = 'There are no saved accounts to start.';
-    action = 'Show all';
+    title = state.filter === 'running' ? tr('Nothing is running', 'ยังไม่มีเกมที่เปิดอยู่') : tr('No other saved accounts', 'ไม่มีบัญชีอื่นที่บันทึกไว้');
+    text = state.filter === 'running' ? tr('Started clients appear here automatically.', 'เมื่อเปิดเกมแล้วจะแสดงที่นี่โดยอัตโนมัติ') : tr('Every saved account is already running.', 'เปิดเกมทุกบัญชีแล้ว');
+    if (state.filter === 'stopped' && (!state.canLaunch || !state.profiles.length)) text = tr('There are no saved accounts to start.', 'ยังไม่มีบัญชีที่บันทึกไว้');
+    action = tr('Show all', 'แสดงทั้งหมด');
   } else if (state.canLaunch) {
-    [title, text, action] = ['Save your first account', state.canSignIn
-      ? 'Sign in with Roblox and pick a game. After that, Start is all you need.'
-      : 'Give it a label and a game, then start it from this list whenever you need it.', 'Add account'];
+    [title, text, action] = [tr('Save your first account', 'บันทึกบัญชีแรกของคุณ'), state.canSignIn
+      ? tr('Sign in with Roblox and pick a game. After that, Start is all you need.', 'เข้าสู่ระบบด้วย Roblox แล้วเลือกเกม ครั้งถัดไปเพียงกดเริ่ม')
+      : tr('Give it a label and a game, then start it from this list whenever you need it.', 'ตั้งชื่อบัญชีและเลือกเกม จากนั้นเริ่มเกมได้จากรายการนี้'), tr('Add account', 'เพิ่มบัญชี')];
   }
   setText($('roster-empty-title'), title);
   setText($('roster-empty-text'), text);
@@ -1145,12 +1165,18 @@ function resetFilters() {
   render();
 }
 
+function labelAccountRow({ check, edit, start }, name) {
+  check.setAttribute('aria-label', tr(`Select ${name}`, `เลือก ${name}`));
+  edit.title = tr('Edit account', 'แก้ไขบัญชี');
+  edit.setAttribute('aria-label', tr(`Edit ${name}`, `แก้ไข ${name}`));
+  start.setAttribute('aria-label', tr(`Start ${name}`, `เริ่ม ${name}`));
+}
+
 function createAccountRow(name) {
   const root = element('li', 'account');
   const pick = element('label', 'pick');
   const check = element('input');
   check.type = 'checkbox';
-  check.setAttribute('aria-label', `Select ${name}`);
   check.addEventListener('change', () => pickAccounts([name], check.checked));
   pick.append(check);
   const art = element('span', 'art');
@@ -1161,20 +1187,18 @@ function createAccountRow(name) {
   const actions = element('span', 'account-actions');
   const edit = element('button', 'button icon-only quiet');
   edit.type = 'button';
-  edit.title = 'Edit account';
-  edit.setAttribute('aria-label', `Edit ${name}`);
   edit.append(svgUse('#i-edit', 'icon'));
   edit.addEventListener('click', () => editProfile(name));
   const start = element('button', 'button start');
   start.type = 'button';
-  start.setAttribute('aria-label', `Start ${name}`);
-  const startLabel = element('span', '', 'Start');
+  labelAccountRow({ check, edit, start }, name);
+  const startLabel = element('span', '', tr('Start', 'เริ่ม'));
   start.append(svgUse('#i-play', 'icon'), startLabel);
   start.addEventListener('click', () => launchProfile(name));
   label.title = name;
   actions.append(edit, start);
   root.append(pick, art, label, game, place, status, actions);
-  return { root, check, art, game, place, status, start, startLabel };
+  return { root, check, art, game, place, status, edit, start, startLabel };
 }
 
 function renderAccounts(profiles) {
@@ -1197,20 +1221,21 @@ function renderAccounts(profiles) {
     setText(view.game, gameName(place));
     view.game.title = `${gameName(place)}, Place ID ${place}`;
     setText(view.place, place);
-    const messages = { signin: 'Signing in…', pending: 'Starting…', cancelled: 'Cancelled', failed: 'Launch failed' };
+    const messages = { signin: tr('Signing in…', 'กำลังเข้าสู่ระบบ…'), pending: tr('Starting…', 'กำลังเริ่ม…'), cancelled: tr('Cancelled', 'ยกเลิกแล้ว'), failed: tr('Launch failed', 'เปิดเกมไม่สำเร็จ') };
     const signInNeeded = state.canSignIn && !hasLogin(profile);
     const waiting = startQueue.includes(name);
-    setText(view.status, waiting ? 'Waiting to start' : messages[launch] || (signInNeeded ? 'Sign-in needed' : 'Not running'));
+    setText(view.status, waiting ? tr('Waiting to start', 'รอเริ่มเกม') : messages[launch] || (signInNeeded ? tr('Sign-in needed', 'ต้องเข้าสู่ระบบ') : tr('Not running', 'ยังไม่เปิด')));
     const active = launch === 'pending' || launch === 'signin';
     view.status.dataset.tone = active ? 'wait' : launch === 'failed' ? 'bad' : '';
     view.root.dataset.launched = String(active);
     view.start.disabled = current?.state === 'pending' || current?.state === 'signin';
-    view.start.title = view.start.disabled ? 'Wait for the current start or sign-in to finish.' : '';
-    setText(view.startLabel, launch === 'signin' ? 'Signing in…' : active ? 'Starting…' : launch === 'failed' ? 'Retry' : 'Start');
+    view.start.title = view.start.disabled ? tr('Wait for the current start or sign-in to finish.', 'รอให้เปิดเกมหรือเข้าสู่ระบบเสร็จก่อน') : '';
+    setText(view.startLabel, launch === 'signin' ? tr('Signing in…', 'กำลังเข้าสู่ระบบ…') : active ? tr('Starting…', 'กำลังเริ่ม…') : launch === 'failed' ? tr('Retry', 'ลองอีกครั้ง') : tr('Start', 'เริ่ม'));
   });
 }
 
 async function launchProfile(name, { quiet = false } = {}) {
+  if (pro.locked) return pro.open();
   let profile = state.profiles.find((item) => item.name === name);
   if (!profile || launchRequest || state.launch?.state === 'pending') return;
   if (!state.nativePrompt) return toast('Restart the dashboard to enable sign-in.', 'bad');
@@ -1227,7 +1252,7 @@ async function launchProfile(name, { quiet = false } = {}) {
     await api({ op: 'launch', name, place: profile.place, ...(saved && { user: profile.user }) });
     state.epoch += 1;
     state.launch = launchRequest;
-    if (!quiet) toast(saved ? `Starting ${name}. It appears here once it is running.`
+    if (!quiet) toast(saved ? tr(`Starting ${name}. It appears here once it is running.`, `กำลังเปิด ${name} เมื่อพร้อมจะแสดงที่นี่`)
       : `Preparing ${name}. Complete the private macOS prompt when it appears.`);
   } catch (error) {
     toast(`${name}: ${errorText(error)}`, 'bad');
@@ -1299,7 +1324,7 @@ function createTile(id) {
   });
   const edit = element('button', 'tile-edit');
   edit.type = 'button';
-  edit.title = 'Edit account';
+  edit.title = tr('Edit account', 'แก้ไขบัญชี');
   edit.append(svgUse('#i-edit', 'icon'));
   edit.addEventListener('click', () => {
     const profile = findClient(id) && profileFor(findClient(id));
@@ -1374,7 +1399,7 @@ function renderFollower(client) {
   let text = 'Ready';
   if (!ready) text = clientStatus(client).text;
   else if (busy.has(client.id)) text = 'Switching…';
-  else if (synced) text = state.behind.has(client.id) ? 'Catching up' : 'Synced';
+  else if (synced) text = state.behind.has(client.id) ? 'Catching up' : tr('Synced', 'ซิงค์แล้ว');
   else if (state.syncOff.has(client.id)) text = 'Left out';
   setText(view.status, text);
 }
@@ -1431,8 +1456,8 @@ function renderTile(client) {
   view.image.dataset.stale = String(!rendering || Boolean(failure));
   view.pattern.hidden = !client.demo || !frame;
   view.note.hidden = Boolean(frame);
-  let note = 'Preview off';
-  if (rendering) note = failure ? 'Preview unavailable' : 'Waiting for frame';
+  let note = tr('Preview off', 'ปิดภาพตัวอย่าง');
+  if (rendering) note = failure ? tr('Preview unavailable', 'ไม่มีภาพตัวอย่าง') : tr('Waiting for frame', 'กำลังรอภาพ');
   view.note.title = note;
   view.note.dataset.error = String(rendering && Boolean(failure));
   setArt(view.art, clientPlace(client));
@@ -1441,18 +1466,18 @@ function renderTile(client) {
   setText(view.name, client.name);
   view.name.title = client.name;
   view.edit.hidden = !profileFor(client);
-  view.edit.setAttribute('aria-label', `Edit ${client.name}`);
-  setText(view.status, controlled ? (isSynced(client.id) ? 'Synced' : 'You have control') : clientStatus(client).text);
+  view.edit.setAttribute('aria-label', tr(`Edit ${client.name}`, `แก้ไข ${client.name}`));
+  setText(view.status, controlled ? (isSynced(client.id) ? tr('Synced', 'ซิงค์แล้ว') : tr('You have control', 'คุณกำลังควบคุม')) : clientStatus(client).text);
   view.status.dataset.tone = controlled ? 'wait' : clientStatus(client).tone;
   modes.draw(view.doing, client);
-  const mode = rendering ? 'Render' : 'Minimal';
+  const mode = rendering ? tr('Render', 'แสดงภาพ') : tr('Minimal', 'ขั้นต่ำ');
   const seen = frame && (!rendering || failure) ? `, frame ${formatTime(frame.at)}` : '';
-  setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${client.parked ? ', parked' : ''}${seen}` : 'Waiting for status');
+  setText(view.meta, client.mode ? `${mode} ${client.fps} FPS${client.parked ? ', parked' : ''}${seen}` : tr('Waiting for status', 'กำลังรอสถานะ'));
   view.meta.title = view.meta.textContent;
   setText(view.usage, formatMemory(client.container_kib ?? client.rss_kib) + ' · CPU ' + formatCpu(client.cpu_pct));
   view.usage.title = 'Container RAM and CPU as a percentage of one core';
 
-  const action = rendering ? 'Turn preview off' : 'Turn preview on';
+  const action = rendering ? tr('Turn preview off', 'ปิดภาพตัวอย่าง') : tr('Turn preview on', 'เปิดภาพตัวอย่าง');
   view.toggle.setAttribute('aria-pressed', String(rendering));
   view.toggle.setAttribute('aria-label', `${client.name}: preview`);
   view.toggle.title = `${action} (${rendering ? 'Saver, 1' : 'Render, 5'} FPS)`;
@@ -1496,12 +1521,12 @@ function renderStage(client) {
 
   $('stage-empty').hidden = Boolean(frame);
   if (!frame && rendering) {
-    setText($('stage-empty-title'), failure ? 'Preview unavailable' : 'Waiting for preview');
+    setText($('stage-empty-title'), failure ? tr('Preview unavailable', 'ไม่มีภาพตัวอย่าง') : tr('Waiting for preview', 'กำลังรอภาพตัวอย่าง'));
     setText($('stage-empty-text'), failure ? failure.message : '');
   } else if (!frame) {
-    setText($('stage-empty-title'), client.mode ? 'Preview is off' : 'Client is starting');
+    setText($('stage-empty-title'), client.mode ? tr('Preview is off', 'ปิดภาพตัวอย่างอยู่') : tr('Client is starting', 'กำลังเปิดไคลเอนต์'));
     setText($('stage-empty-text'), client.mode
-      ? 'Show the preview to watch, or take control to play.' : '');
+      ? tr('Show the preview to watch, or take control to play.', 'เปิดภาพตัวอย่างเพื่อดู หรือเลือกควบคุมเพื่อเล่น') : '');
   }
 
   let frameStatus = '';
@@ -1520,9 +1545,11 @@ function renderInput() {
   const status = $('input-status');
   status.dataset.live = String(live);
   const many = state.control ? state.control.ids.length : 0;
-  let text = 'View only';
-  if (live) text = state.lastInput || `${many > 1 ? `Controlling ${many} accounts · ` : ''}Mouse · Keyboard · Esc to release`;
-  else if (state.control) text = 'Paused · Click preview to resume';
+  let text = tr('View only', 'ดูอย่างเดียว');
+  if (live) text = state.lastInput || tr(
+    `${many > 1 ? `Controlling ${many} accounts · ` : ''}Mouse · Keyboard · Esc to release`,
+    `${many > 1 ? `ควบคุม ${many} บัญชี · ` : ''}เมาส์ · แป้นพิมพ์ · กด Esc เพื่อหยุดควบคุม`);
+  else if (state.control) text = tr('Paused · Click preview to resume', 'หยุดชั่วคราว · คลิกภาพเพื่อเล่นต่อ');
   setText(status, text);
   $('type-text').disabled = $('type-send').disabled = !state.control;
   for (const button of $('keypad').children) {
@@ -1534,14 +1561,14 @@ function renderInput() {
 function renderPanels(client) {
   const working = busy.has(client.id);
   const place = clientPlace(client);
-  const mode = isRendering(client) ? 'Render' : 'Minimal';
+  const mode = isRendering(client) ? tr('Render', 'แสดงภาพ') : tr('Minimal', 'ขั้นต่ำ');
   setArt($('focus-art'), place);
   setArt($('stage-art'), place);
   setText($('focus-game'), [place && gameName(place),
     client.mode && `${mode} at ${client.fps} FPS${client.parked ? ', parked' : ''}`].filter(Boolean).join(' · '));
   $('focus-edit').hidden = !profileFor(client);
   $('focus-preview').disabled = working || Boolean(state.control);
-  setText($('focus-preview-label'), isRendering(client) ? 'Hide preview' : 'Show preview');
+  setText($('focus-preview-label'), isRendering(client) ? tr('Hide preview', 'ซ่อนภาพตัวอย่าง') : tr('Show preview', 'แสดงภาพตัวอย่าง'));
   $('focus-preview-icon').setAttribute('href', isRendering(client) ? '#i-eye-off' : '#i-eye');
   setText($('focus-name'), client.name);
   $('focus-demo').hidden = !client.demo;
@@ -1552,10 +1579,10 @@ function renderPanels(client) {
   raids.render(client);
   $('focus-rejoin').hidden = !canRejoin(client);
   $('focus-rejoin').disabled = working;
-  setText($('focus-rejoin'), needsCheck(client) ? 'Join again' : 'Rejoin game');
+  setText($('focus-rejoin'), needsCheck(client) ? tr('Join again', 'เข้าร่วมอีกครั้ง') : tr('Rejoin game', 'เข้าเกมอีกครั้ง'));
   const group = state.control ? state.control.ids.length : 1 + syncTargets().length;
   const everyone = group === state.clients.filter(canSync).length ? 'all ' : '';
-  setText($('control-label'), state.taking ? 'Getting ready…' : group > 1 ? `${state.control ? 'Release' : 'Control'} ${everyone}${group}` : state.control ? 'Release control' : 'Take control');
+  setText($('control-label'), state.taking ? tr('Getting ready…', 'กำลังเตรียม…') : group > 1 ? `${state.control ? 'Release' : 'Control'} ${everyone}${group}` : state.control ? tr('Release control', 'หยุดควบคุม') : tr('Take control', 'ควบคุม'));
   $('control').dataset.active = String(Boolean(state.control));
   $('control').disabled = working || state.taking;
   $('preset-saver').setAttribute('aria-pressed', String(matches(client, SAVER)));
@@ -1991,25 +2018,25 @@ function showGames(open, browseAll = false) {
   matchesShown = games.filter(game => !raw || game.place.includes(raw)
     || (query && normalizeGame(game.name).includes(query)));
   if (validPlace(raw)) {
-    matchesShown = [byPlace.get(raw) || { name: 'Use custom Place ID', place: raw },
+    matchesShown = [byPlace.get(raw) || { name: tr('Use custom Place ID', 'ใช้ Place ID นี้'), place: raw },
       ...matchesShown.filter(game => game.place !== raw)];
   } else if (raw) {
     matchesShown.sort((a, b) => Number(normalizeGame(b.name).startsWith(query))
       - Number(normalizeGame(a.name).startsWith(query)));
   }
-  setText($('match-count'), raw ? matchesShown.length + ' results' : 'Top playing now · ' + games.length);
+  setText($('match-count'), raw ? matchesShown.length + tr(' results', ' ผลลัพธ์') : tr('Top playing now · ', 'เกมยอดนิยม · ') + games.length);
   picker.replaceChildren(...matchesShown.map((game, index) => {
     const row = element('div', 'game-row');
     row.id = 'game-' + game.place;
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', 'false');
-    row.append(cover(game), gameInfo(game), element('small', 'rank', game.rank ? '#' + game.rank : 'Custom'));
+    row.append(cover(game), gameInfo(game), element('small', 'rank', game.rank ? '#' + game.rank : tr('Custom', 'กำหนดเอง')));
     row.onmousedown = event => event.preventDefault();
     row.onclick = () => selectGame(game);
     return row;
   }));
   picker.scrollTop = 0;
-  if (!matchesShown.length) picker.append(element('div', 'no-games', 'No games found. Try a shorter name or a numeric Place ID.'));
+  if (!matchesShown.length) picker.append(element('div', 'no-games', tr('No games found. Try a shorter name or a numeric Place ID.', 'ไม่พบเกม ลองใช้ชื่อที่สั้นลงหรือระบุ Place ID เป็นตัวเลข')));
   highlight(matchesShown.length ? 0 : -1, false);
 }
 
@@ -2018,7 +2045,7 @@ function selectGame(game) {
   gameSearch.value = game.rank ? game.name : game.place;
   gameSearch.setCustomValidity('');
   $('chosen-game').replaceChildren(cover(game), gameInfo(byPlace.get(game.place) ||
-    { name: 'Custom game', place: game.place }), svgUse('#i-check', 'icon check'));
+    { name: tr('Custom game', 'เกมที่กำหนดเอง'), place: game.place }), svgUse('#i-check', 'icon check'));
   showGames(false);
 }
 
@@ -2110,15 +2137,15 @@ function renderLogin() {
   const show = state.canSignIn && !assigning.length;
   $('login-field').hidden = !show;
   setText($('prompt-note'), state.canSignIn
-    ? 'Labels and Place IDs stay in this browser. Removing an account also deletes its saved sign-in.'
-    : 'Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.');
+    ? tr('Labels and Place IDs stay in this browser. Removing an account also deletes its saved sign-in.', 'ชื่อบัญชีและ Place ID เก็บในเบราว์เซอร์นี้ การลบบัญชีจะลบข้อมูลเข้าสู่ระบบที่บันทึกไว้ด้วย')
+    : tr('Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.', 'เก็บเฉพาะชื่อบัญชีและ Place ID ในเบราว์เซอร์ เมื่อกดเริ่ม macOS จะเปิดหน้าต่างเข้าสู่ระบบส่วนตัว แล้วเกมจะทำงานในพื้นหลัง'));
   if (!show) return;
   const login = findLogin(loginUser);
   const ready = login && !login.expired;
-  setText($('login-status'), signInWaiter ? 'Finish signing in in the Roblox window.'
-    : ready ? `Signed in as ${login.name}` : loginUser ? 'This account needs a new sign-in.' : 'Not signed in yet');
+  setText($('login-status'), signInWaiter ? tr('Finish signing in in the Roblox window.', 'เข้าสู่ระบบในหน้าต่าง Roblox ให้เสร็จ')
+    : ready ? tr(`Signed in as ${login.name}`, `เข้าสู่ระบบเป็น ${login.name}`) : loginUser ? tr('This account needs a new sign-in.', 'โปรดเข้าสู่ระบบบัญชีนี้อีกครั้ง') : tr('Not signed in yet', 'ยังไม่ได้เข้าสู่ระบบ'));
   $('login-status').dataset.tone = signInWaiter ? 'wait' : ready ? 'good' : '';
-  setText($('login-start'), ready ? 'Use another account' : 'Sign in with Roblox');
+  setText($('login-start'), ready ? tr('Use another account', 'ใช้บัญชีอื่น') : tr('Sign in with Roblox', 'เข้าสู่ระบบด้วย Roblox'));
   $('login-start').className = `button${ready ? '' : ' primary'}`;
   $('login-start').disabled = Boolean(signInWaiter);
   const free = loginUser ? [] : state.accounts.filter((account) => !profileUsing(account.id));
@@ -2126,7 +2153,7 @@ function renderLogin() {
   const key = free.map((account) => `${account.id} ${account.name} ${account.expired}`).join();
   if ($('login-choices').dataset.key === key) return; // Keep focus while the list refreshes.
   $('login-choices').dataset.key = key;
-  $('login-choices').replaceChildren(element('span', 'muted', 'Saved, not in your list:'), ...free.map((account) => {
+  $('login-choices').replaceChildren(element('span', 'muted', tr('Saved, not in your list:', 'บัญชีที่บันทึกไว้นอกรายการ')), ...free.map((account) => {
     const group = element('span', 'login-choice');
     const use = element('button', 'button', account.expired ? `${account.name} (expired)` : account.name);
     use.type = 'button';
@@ -2188,12 +2215,12 @@ function resetProfile() {
   assigning = [];
   $('bulk-names').hidden = true;
   $('name-field').hidden = $('profile-name').disabled = false;
-  setText($('editor-title'), 'Add account');
-  setText($('save-profile'), 'Save account');
+  setText($('editor-title'), tr('Add account', 'เพิ่มบัญชี'));
+  setText($('save-profile'), tr('Save account', 'บันทึกบัญชี'));
   $('save-another').hidden = false;
   $('remove-profile').hidden = true;
   $('profile-name').readOnly = false;
-  setText($('name-hint'), 'Letters, numbers, underscores and hyphens.');
+  setText($('name-hint'), tr('Letters, numbers, underscores and hyphens.', 'ใช้ตัวอักษรอังกฤษ ตัวเลข ขีดล่างและขีดกลาง'));
   $('profile-name').value = gameSearch.value = placeInput.value = '';
   gameSearch.setCustomValidity('');
   profileMessage('');
@@ -2217,34 +2244,34 @@ function editProfile(name) {
   editing = name;
   loginUser = profile.user || '';
   renderLogin();
-  setText($('editor-title'), `Edit ${name}`);
-  setText($('save-profile'), 'Save changes');
+  setText($('editor-title'), tr(`Edit ${name}`, `แก้ไข ${name}`));
+  setText($('save-profile'), tr('Save changes', 'บันทึกการแก้ไข'));
   $('save-another').hidden = true;
   $('remove-profile').hidden = false;
   $('profile-name').value = name;
   if (isRunning(name)) { // The running client keeps the label it started with.
     $('profile-name').readOnly = true;
-    setText($('name-hint'), 'Shut down this client to rename it. A new game applies the next time you start it.');
+    setText($('name-hint'), tr('Shut down this client to rename it. A new game applies the next time you start it.', 'ปิดเกมก่อนเปลี่ยนชื่อ เกมใหม่จะมีผลเมื่อเริ่มครั้งถัดไป'));
   }
   selectGame(byPlace.get(profile.place) || { place: profile.place });
   $('profiles').showModal();
   gameSearch.focus();
 }
 
-const countAccounts = (count) => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+const countAccounts = (count) => tr(`${count} ${count === 1 ? 'account' : 'accounts'}`, `${count} บัญชี`);
 
 function openBulkAssign() {
   if (!state.picked.size) return;
   stopControl();
   resetProfile();
   assigning = [...state.picked].sort((a, b) => compareNames({ name: a }, { name: b }));
-  setText($('editor-title'), `Assign a game to ${countAccounts(assigning.length)}`);
+  setText($('editor-title'), tr('Assign a game to ', 'กำหนดเกมให้ ') + countAccounts(assigning.length));
   setText($('bulk-names'), assigning.join(', '));
   $('bulk-names').hidden = false;
   $('name-field').hidden = $('profile-name').disabled = true;
   renderLogin();
   $('save-another').hidden = true;
-  setText($('save-profile'), 'Assign game');
+  setText($('save-profile'), tr('Assign game', 'กำหนดเกม'));
   $('profiles').showModal();
   gameSearch.focus();
 }
@@ -2254,9 +2281,9 @@ async function assignGame(place) {
   const count = countAccounts(names.size);
   const label = byPlace.get(place)?.name || `Place ID ${place}`;
   const confirmed = await confirmAction({
-    title: `Assign to ${count}?`,
-    text: `${label} replaces the saved game for ${count}. Nothing will start.`,
-    accept: `Assign to ${count}`, cancel: 'Go back',
+    title: tr(`Assign to ${count}?`, `กำหนดเกมให้ ${count} หรือไม่`),
+    text: tr(`${label} replaces the saved game for ${count}. Nothing will start.`, `เปลี่ยนเกมที่บันทึกไว้ของ ${count} เป็น ${label} โดยไม่เปิดเกม`),
+    accept: tr(`Assign to ${count}`, `กำหนดให้ ${count}`), cancel: tr('Go back', 'ย้อนกลับ'),
   });
   if (!confirmed) return;
   try {
@@ -2267,7 +2294,7 @@ async function assignGame(place) {
     $('profiles').close();
     toast(`${label} assigned to ${countAccounts(changed)}`);
   } catch {
-    profileMessage('Unable to save. Allow local storage in this browser.');
+    profileMessage(tr('Unable to save. Allow local storage in this browser.', 'บันทึกไม่ได้ โปรดอนุญาตการจัดเก็บข้อมูลในเบราว์เซอร์นี้'));
   }
 }
 
@@ -2284,7 +2311,7 @@ function saveProfile(addAnother) {
   const place = placeInput.value;
   profileMessage('');
   if (!validPlace(place)) {
-    gameSearch.setCustomValidity('Choose a game or enter a numeric Place ID.');
+    gameSearch.setCustomValidity(tr('Choose a game or enter a numeric Place ID.', 'เลือกเกมหรือใส่ Place ID เป็นตัวเลข'));
     gameSearch.reportValidity();
     return;
   }
@@ -2295,7 +2322,7 @@ function saveProfile(addAnother) {
   try {
     const others = savedProfiles().filter((profile) => profile.name !== editing);
     if (others.some((profile) => sameName(profile.name, name))) {
-      profileMessage(`${name} is already saved. Choose another label.`);
+      profileMessage(tr(`${name} is already saved. Choose another label.`, `มีชื่อ ${name} แล้ว โปรดใช้ชื่ออื่น`));
       $('profile-name').focus();
       return;
     }
@@ -2303,20 +2330,20 @@ function saveProfile(addAnother) {
     if (twin) return profileMessage(`This Roblox account is already saved as ${twin.name}.`);
     saveProfiles([{ name, place, ...(loginUser && { user: loginUser }) }, ...others]);
   } catch {
-    profileMessage('Unable to save. Allow local storage in this browser.');
+    profileMessage(tr('Unable to save. Allow local storage in this browser.', 'บันทึกไม่ได้ โปรดอนุญาตการจัดเก็บข้อมูลในเบราว์เซอร์นี้'));
     return;
   }
   if (addAnother) {
     resetProfile();
     selectGame(byPlace.get(place) || { place });
-    profileMessage(state.canSignIn ? `Saved ${name}. Sign in to the next account.` : `Saved ${name}. Enter the next label.`);
+    profileMessage(state.canSignIn ? tr(`Saved ${name}. Sign in to the next account.`, `บันทึก ${name} แล้ว เข้าสู่ระบบบัญชีถัดไป`) : tr(`Saved ${name}. Enter the next label.`, `บันทึก ${name} แล้ว ใส่ชื่อบัญชีถัดไป`));
     (state.canSignIn ? $('login-start') : $('profile-name')).focus();
     return;
   }
   $('profiles').close();
   if (!isRunning(name) && !accountViews.has(name)) resetFilters();
   revealAccount(name);
-  toast(`Saved ${name}`);
+  toast(tr(`Saved ${name}`, `บันทึก ${name} แล้ว`));
 }
 
 async function removeProfile() {
@@ -2324,9 +2351,9 @@ async function removeProfile() {
   const user = state.canSignIn && state.profiles.find((profile) => profile.name === name)?.user;
   if (user) {
     const confirmed = await confirmAction({
-      title: `Remove ${name}?`,
-      text: 'This deletes its saved sign-in from this computer. It does not sign the account out of Roblox. Do that in Roblox settings.',
-      accept: 'Remove', cancel: 'Keep', danger: true,
+      title: tr(`Remove ${name}?`, `ลบ ${name} หรือไม่`),
+      text: tr('This deletes its saved sign-in from this computer. It does not sign the account out of Roblox. Do that in Roblox settings.', 'ระบบจะลบข้อมูลการเข้าสู่ระบบในเครื่องนี้ หากต้องการออกจากระบบ Roblox ให้ทำในการตั้งค่า Roblox'),
+      accept: tr('Remove', 'ลบ'), cancel: tr('Keep', 'เก็บไว้'), danger: true,
     });
     if (!confirmed) return;
     try {
@@ -2342,11 +2369,11 @@ async function removeProfile() {
     removed = profiles.find((profile) => profile.name === name);
     saveProfiles(profiles.filter((profile) => profile.name !== name));
   } catch {
-    profileMessage('Unable to update browser storage.');
+    profileMessage(tr('Unable to update browser storage.', 'แก้ไขข้อมูลในเบราว์เซอร์ไม่ได้'));
     return;
   }
   $('profiles').close();
-  toast(`Removed ${name} from this browser.`, '', removed && !user && { label: 'Undo', run: () => restoreProfile(removed) });
+  toast(tr(`Removed ${name} from this browser.`, `ลบ ${name} ออกจากเบราว์เซอร์แล้ว`), '', removed && !user && { label: tr('Undo', 'เลิกทำ'), run: () => restoreProfile(removed) });
 }
 
 function restoreProfile(profile) {
@@ -2375,3 +2402,11 @@ window.addEventListener('storage', (event) => {
 loadProfiles();
 refreshList();
 tileStep();
+
+document.addEventListener('easyafk-language', () => {
+  for (const [name, view] of accountViews) labelAccountRow(view, name);
+  const tone = $('link').dataset.tone;
+  setText($('link'), tone === 'wait' ? tr('Connecting', 'กำลังเชื่อมต่อ')
+    : tone === 'good' ? tr('Connected', 'เชื่อมต่อแล้ว') : tr('Offline', 'ออฟไลน์'));
+  render();
+});

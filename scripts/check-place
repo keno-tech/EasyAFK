@@ -32,8 +32,9 @@ volume=$(docker volume create)
 trap 'docker volume rm "$volume" >/dev/null' EXIT
 docker run --rm --network none -v tonic-dev-cache:/cache:ro -v "$volume:/bin-check" "$image" \
     install -m 0555 /cache/target/debug/tonic-runtime /bin-check/runtime
+# As in dashboard/launch.py, Linux skips piped collectors like WSL's at exactly one byte, even though it ignores zero.
 opts=(--rm --init --user 1000:1000 --read-only --cap-drop ALL
-    --security-opt=no-new-privileges --ulimit core=0 --log-driver none
+    --security-opt=no-new-privileges --ulimit core=1:1 --log-driver none
     --tmpfs /tmp:rw,exec,nosuid,nodev,size=4g,mode=1777 -w /tmp -e HOME=/tmp
     -v "$volume:/bin-check:ro")
 if [[ $1 == --check ]]; then

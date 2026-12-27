@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using static Ui;
 
 internal sealed class Account
 {
@@ -93,7 +94,8 @@ internal sealed class AccountStore
 
 internal sealed class SessionRejectedException : Exception
 {
-    public SessionRejectedException() : base("Roblox did not accept this session. Sign in to the account again.") { }
+    public SessionRejectedException() : base(T("Roblox did not accept this session. Sign in to the account again.",
+        "Roblox ปฏิเสธเซสชันนี้ กรุณาเข้าสู่ระบบบัญชีอีกครั้ง")) { }
 }
 
 internal static class RobloxSession
@@ -125,7 +127,8 @@ internal static class RobloxSession
             {
                 if (response.StatusCode == HttpStatusCode.Unauthorized) throw new SessionRejectedException();
                 if (!response.IsSuccessStatusCode)
-                    throw new HttpRequestException("Roblox could not check the account (HTTP " + (int)response.StatusCode + "). Try again later.");
+                    throw new HttpRequestException(T("Roblox could not check the account (HTTP " + (int)response.StatusCode + "). Try again later.",
+                        "Roblox ตรวจสอบบัญชีไม่ได้ (HTTP " + (int)response.StatusCode + ") โปรดลองอีกครั้งภายหลัง"));
                 var user = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(await response.Content.ReadAsStringAsync());
                 return new Account
                 {

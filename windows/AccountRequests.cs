@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using static Ui;
 
 /// <summary>
 /// Answers saved-account requests from the dashboard. host.py describes the messages.
@@ -67,7 +68,7 @@ internal sealed class AccountRequests
                 store.Remove(new[] { id });
                 return "";
             default:
-                throw new InvalidOperationException("Use EasyAFK to manage saved accounts.");
+                throw new InvalidOperationException(T("Use EasyAFK to manage saved accounts.", "จัดการบัญชีที่บันทึกไว้ใน EasyAFK"));
         }
     }
 
@@ -79,7 +80,7 @@ internal sealed class AccountRequests
     /// <summary>One window at a time, and the launcher has to be visible to show it.</summary>
     void MakeRoom()
     {
-        if (Application.OpenForms.Count > 1) throw new InvalidOperationException("Close the open EasyAFK window first.");
+        if (Application.OpenForms.Count > 1) throw new InvalidOperationException(T("Close the open EasyAFK dialog first.", "ปิดกล่องโต้ตอบ EasyAFK ที่เปิดอยู่ก่อน"));
         if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
     }
 
@@ -132,7 +133,7 @@ internal sealed class AccountRequests
         try
         {
             var current = await RobloxSession.Identify(saved.Session);
-            if (current.UserId != id) throw new InvalidOperationException("Roblox returned a different account.");
+            if (current.UserId != id) throw new InvalidOperationException(T("Roblox returned a different account.", "บัญชีที่ Roblox ส่งกลับมาไม่ตรงกัน"));
             store.Refresh(saved, current);
             return current;
         }

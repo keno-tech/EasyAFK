@@ -1,0 +1,79 @@
+{% extends "operations/base.html" %}
+{% block title %}Customer #{{ customer.pk }}{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'operations:index' %}">← Customers</a>
+<h1>{{ customer.email|default:"Customer record" }}</h1>
+<p>Account #{{ customer.pk }} · Joined {{ customer.date_joined|date:"Y-m-d" }}{% if not customer.is_active %} · Sign-in disabled{% endif %}</p>
+<div class="split">
+  <section class="card detail">
+    <h2>Subscription</h2>
+    <dl>
+      <dt>Access</dt><dd><span class="status" data-state="{{ state }}">{{ state }}</span></dd>
+      <dt>Access until</dt><dd>{% if plan.expires_at %}{{ plan.expires_at|date:"Y-m-d H:i" }} UTC{% else %}—{% endif %}</dd>
+      <dt>Monthly rate</dt><dd>{% if amount %}{{ plan.currency|upper }} {{ amount }}{% else %}—{% endif %}</dd>
+      <dt>Cancellation</dt><dd>{% if plan.status == "canceled" %}Canceled{% elif plan.cancel_at_period_end %}At period end{% else %}—{% endif %}</dd>
+      <dt>Stripe customer</dt><dd>{{ plan.customer_id|default:"—" }}</dd>
+      <dt>Subscription ID</dt><dd>{{ plan.subscription_id|default:"—" }}</dd>
+      {% if pending_notice %}
+        <dt>Billing email</dt><dd>{{ pending_notice.kind|capfirst }} · due {{ pending_notice.due_at|date:"Y-m-d H:i" }} UTC
+          {% if pending_notice.attempts %}<small>Failed sends · {{ pending_notice.attempts }}</small>{% endif %}</dd>
+      {% endif %}
+      {% if plan.customer_id %}
+        <dt>Local reference</dt><dd>{{ plan.pk }}</dd>
+        <dt>Last Stripe sync</dt><dd>{{ plan.last_reconciled_at|date:"Y-m-d H:i"|default:"Pending" }}{% if plan.last_reconciled_at %} UTC{% endif %}</dd>
+        {% if plan.next_reconcile_at %}<dt>Next check due</dt><dd>{{ plan.next_reconcile_at|date:"Y-m-d H:i" }} UTC</dd>{% endif %}
+        {% if plan.reconcile_failures %}<dt>Sync failures</dt><dd class="danger">{{ plan.reconcile_failures }}</dd>{% endif %}
+      {% endif %}
+    </dl>
+    <p class="note">Manage billing, refunds and cancellation through Stripe. Refunding a payment alone does not cancel billing.</p>
+  </section>
+  <section class="card detail">
+    <h2>Activation</h2>
+    {% if customer.license %}
+    <dl>
+      <dt>Linked PCs</dt><dd>{{ devices|length }} of {{ device_limit }}</dd>
+      <dt>Key issued</dt><dd>{{ customer.license.created_at|date:"Y-m-d H:i" }} UTC</dd>
+      <dt>Email</dt><dd>{% if customer.license.notified_at %}Sent {{ customer.license.notified_at|date:"Y-m-d H:i" }} UTC{% elif entitled %}Queued{% else %}On hold{% endif %}</dd>
+      {% if customer.license.notice_failures %}<dt>Activation email retries</dt><dd>{{ customer.license.notice_failures }} failed attempt{{ customer.license.notice_failures|pluralize }}{% if entitled %} · next attempt after {{ customer.license.notice_retry_at|date:"Y-m-d H:i" }} UTC{% endif %}</dd>{% endif %}
+      <dt>Language</dt><dd>{% if plan.checkout_locale == "th" %}Thai{% else %}English{% endif %}</dd>
+    </dl>
+    <p class="note">Only the customer can reveal their key. Verify account ownership before making changes.</p>
+    {% if entitled %}<div class="row">
+      {% if perms.operations.resend_instructions and customer.license.notified_at %}<a class="button minor" href="{% url 'operations:review' customer.pk 'resend' %}">Resend instructions</a>{% endif %}
+      {% if perms.operations.rotate_key %}<a class="button minor danger" href="{% url 'operations:review' customer.pk 'rotate' %}">Replace key</a>{% endif %}
+    </div>{% endif %}
+    {% else %}<p>No license has been issued for this account.</p>{% endif %}
+  </section>
+</div>
+<h2>Linked PCs</h2>
+<div class="card table">
+  <table>
+    <thead><tr><th>PC</th><th>Last activation · UTC</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for device in devices %}
+      <tr>
+        <td data-col="PC">{{ device.name }} <small>#{{ device.pk }}</small></td>
+        <td data-col="Last activation · UTC">{{ device.activated_at|date:"Y-m-d H:i" }}</td>
+        <td data-col="Action">{% if perms.operations.unlink_device %}<a href="{% url 'operations:unlink' customer.pk device.pk %}">Remove PC</a>{% else %}Read only{% endif %}</td>
+      </tr>
+      {% empty %}<tr><td class="empty" colspan="3">No PCs linked.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if activation_days %}
+<h2>Recent activation activity</h2>
+<p class="note">Counts new links, including PCs added again after removal. Routine checks are excluded.</p>
+<div class="card table">
+  <table>
+    <thead><tr><th>Day · UTC</th><th>PCs linked</th><th>Limit reached</th></tr></thead>
+    <tbody>{% for day in activation_days %}
+      <tr><td data-col="Day · UTC">{{ day.date|date:"Y-m-d" }}</td><td data-col="PCs linked">{{ day.links }}</td><td data-col="Limit reached">{{ day.full }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
+{% if perms.operations.view_auditevent %}
+<h2>Recent staff activity</h2>
+{% include "operations/events.html" %}
+{% endif %}
+{% endblock %}

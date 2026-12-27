@@ -1,0 +1,52 @@
+{% extends "shell.html" %}
+{% load tz %}
+{% block title %}{% if th %}ความปลอดภัยและข้อมูล{% else %}Security and data{% endif %} · EasyAFK Pro{% endblock %}
+{% block workspace %}
+<header class="account-head">
+  <h1>{% if th %}ความปลอดภัยและข้อมูล{% else %}Security and data{% endif %}</h1>
+  <p class="muted"><bdi>{{ user.email }}</bdi></p>
+</header>
+{% include "account_nav.html" with page="security" %}
+{% if not verified %}<p class="notice">{% if th %}เราจะขอให้ยืนยันอีเมลอีกครั้งก่อนดำเนินการที่สำคัญ{% else %}We’ll ask you to verify your email again before making sensitive changes.{% endif %}</p>{% endif %}
+<div class="center-grid">
+  <div class="stack">
+    <section class="panel stack">
+      <h2>{% if th %}การเข้าสู่ระบบ{% else %}Browser access{% endif %}</h2>
+      <p class="muted">{% if th %}ออกจากระบบ EasyAFK ในเบราว์เซอร์อื่นทั้งหมด เครื่องที่เปิดใช้งาน Pro จะยังใช้งานได้{% else %}End every other sign-in to this website. Your activated PCs stay linked.{% endif %}</p>
+      <form action="/account/security/sign-out/" method="post">{% csrf_token %}
+        <button class="button" name="confirm" value="yes" data-confirm="{% if th %}ออกจากระบบในเบราว์เซอร์อื่นทั้งหมดหรือไม่{% else %}Sign out every other browser?{% endif %}">{% if th %}ออกจากระบบในเบราว์เซอร์อื่น{% else %}Sign out other browsers{% endif %}</button>
+      </form>
+      <a href="/account/#devices">{% if th %}ตรวจสอบพีซีที่เปิดใช้งาน{% else %}Review activated PCs{% endif %} →</a>
+    </section>
+    <section class="panel stack">
+      <h2>{% if th %}ข้อมูลของฉัน{% else %}Your data{% endif %}</h2>
+      <p class="muted">{% if th %}ดาวน์โหลดข้อมูลสมาชิก รายชื่อเครื่อง การตั้งค่าที่สำรองไว้ ประวัติกิจกรรม และข้อความขอความช่วยเหลือเป็นไฟล์ JSON โปรดเก็บไฟล์ไว้เป็นส่วนตัว{% else %}Get a JSON copy of your membership, PC names, saved settings, activity and support conversations. Keep this file private.{% endif %}</p>
+      <form action="/account/security/export/" method="post">{% csrf_token %}
+        <button class="button" type="submit">{% if th %}ดาวน์โหลดข้อมูลบัญชี{% else %}Download account data{% endif %}</button>
+      </form>
+      {% if has_backup %}
+        <form action="/account/security/clear/" method="post">{% csrf_token %}
+          <button class="button danger" name="confirm" value="yes" data-confirm="{% if th %}ลบข้อมูลสำรองบนคลาวด์หรือไม่ การตั้งค่าบนพีซีจะไม่เปลี่ยนแปลง{% else %}Delete the cloud backup? Local PC settings will stay the same.{% endif %}">{% if th %}ลบการตั้งค่าที่สำรองไว้{% else %}Delete cloud backup{% endif %}</button>
+        </form>
+      {% endif %}
+      <details>
+        <summary>{% if th %}ขอลบบัญชี{% else %}Request account deletion{% endif %}</summary>
+        <p class="hint">{% if th %}หากต้องการหยุดการเรียกเก็บเงิน ให้ยกเลิกผ่าน Stripe ก่อน ทีมงานจะตรวจสอบคำขอลบข้อมูลแยกต่างหาก{% else %}Cancel in Stripe to stop future charges. Support will review your deletion request separately.{% endif %}</p>
+        <a href="/help/new/?request=deletion">{% if th %}เขียนคำขอลบข้อมูล{% else %}Prepare a deletion request{% endif %} →</a>
+      </details>
+    </section>
+  </div>
+  <section class="panel stack">
+    <h2>{% if th %}กิจกรรมล่าสุด{% else %}Recent activity{% endif %}</h2>
+    <p class="hint">{% if th %}แสดงสูงสุด 20 รายการในช่วง 30 วันที่ผ่านมา{% else %}Up to 20 account events from the past 30 days.{% endif %}</p>
+    <ul class="history" role="list">
+      {% for event in events %}
+      <li><strong>{{ event.label }}</strong><time datetime="{{ event.created_at|utc|date:'c' }}">{{ event.created_at|utc|date:"j M Y H:i" }} UTC</time></li>
+      {% empty %}
+      <li>{% if th %}ยังไม่มีกิจกรรม{% else %}No recent activity.{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <a href="/help/new/">{% if th %}แจ้งกิจกรรมที่ไม่รู้จัก{% else %}Report unfamiliar activity{% endif %} →</a>
+  </section>
+</div>
+{% endblock %}

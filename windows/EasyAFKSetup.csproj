@@ -11,6 +11,10 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(EasyAfkServiceUrl)' != ''">
+    <Product>EasyAFK Pro for Windows</Product>
+    <DefineConstants>$(DefineConstants);EASYAFK_PRO</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="System.Windows.Forms" />
@@ -22,9 +26,28 @@
     <Reference Include="System.Web.Extensions" />
     <Reference Include="Microsoft.CSharp" />
     <EmbeddedResource Include="*.sh;*.py;..\scripts\host-swap" LogicalName="%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\dashboard\*.*" LogicalName="dashboard/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\dashboard\*.py;..\dashboard\*.js;..\dashboard\*.html;..\dashboard\*.css" LogicalName="dashboard/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\dashboard\version.txt" LogicalName="dashboard/version.txt" WithCulture="false"
+                      Condition="'$(EasyAfkServiceUrl)' != '' and Exists('..\dashboard\version.txt')" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll;$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.WinForms.dll" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="WebView2Loader.x64.dll" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-arm64\native\WebView2Loader.dll" LogicalName="WebView2Loader.arm64.dll" />
   </ItemGroup>
+  <!-- Never pick up an ignored service-url.txt from a developer's dashboard. -->
+  <Target Name="EmbedProService" BeforeTargets="PrepareForBuild" Condition="'$(EasyAfkServiceUrl)' != ''">
+    <PropertyGroup>
+      <_DnsLabel>[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?</_DnsLabel>
+      <_Port>[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]</_Port>
+      <_Origin>\A(?:https://$(_DnsLabel)(?:\.$(_DnsLabel))*|http://127\.0\.0\.1)(?::(?:$(_Port)))?\z</_Origin>
+      <_ServiceFile>$(IntermediateOutputPath)service-url.txt</_ServiceFile>
+    </PropertyGroup>
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(EasyAfkServiceUrl)', '$(_Origin)'))"
+           Text="EasyAfkServiceUrl must be an HTTPS origin without a trailing slash or path. For development use http://127.0.0.1 with an optional port." />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_ServiceFile)" Lines="$(EasyAfkServiceUrl)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_ServiceFile)" LogicalName="dashboard/service-url.txt" WithCulture="false" />
+      <FileWrites Include="$(_ServiceFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 66" shape-rendering="crispEdges">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#222054"/><stop offset=".55" stop-color="#884a92"/><stop offset="1" stop-color="#f49286"/>
+    </linearGradient>
+    <g id="half">
+      <path fill="#372d62" d="M0 44h6v-3h6v-4h4v3h5v3h7v5h6v4h16v14H0z"/>
+      <path fill="#1d163d" d="M1 31h1v-6h1v5h2v4h2v4h2v2H4v8h3v-3h4v-4h2v-5h1v6h3v4h3v2h-3v8h12v10H0V36h1z"/>
+      <path fill="#f1a99e" d="M5 43h1v3H5zM12 50h1v3h-1zM15 50h1v3h-1z"/>
+      <path fill="#160f32" d="M54 13h-7v2h-8v-2h-6v-2h-6V8h-7V6h-4v8h2v7h2v5h3v5h3v3h2v7h-3v6h-5v5h-5v5h-4v9h43z"/>
+      <path fill="#523d84" d="M17 9h4v2h6v2h5v3h6v2h11v-2h5v49H17v-6h4v-4h4v-4h4V33h-3v-5h-3v-4h-2v-6h-3z"/>
+      <path fill="#b490d4" d="M19 12h4v3h6v2h4v3h7v3h8v-3h6v38H41v-3h-4v-4h-4V39h-3V29h-3v-4h-3v-5h-2v-4h-3z"/>
+      <path fill="#f6e1ec" d="M26 20h4v3h6v2h6v2h5v3h4v3h3v16h-6v-2h-5v-2h-5v-3h-4v-4h-2v-6h-2v-5h-2v-3h-2z"/>
+      <path fill="#281945" d="M28 25h6v2h7v2h5v2h4v3h2v6h-3v3h-7v-2h-4v-3h-3v-5h-3v-4h-4z"/>
+      <path fill="#e46952" d="M36 31h5v1h4v2h3v4h-2v2h-5v-2h-3v-4h-2z"/>
+      <path fill="#ffe798" d="M38 32h5v1h2v2h2v3h-5v-2h-2v-2h-2z"/>
+      <path fill="#42234b" d="M43 33h2v5h-2z"/>
+      <path fill="#fff6df" d="M45 34h2v2h-2zM22 15h3v3h-3zM33 23h4v2h-4zM35 42h3v3h-3z"/>
+      <path fill="#241a43" d="M29 43h3v5h3v4h3v3h5v3h5v3h6v5H25v-7h2v-8h2z"/>
+      <path fill="#e6ac68" d="M30 49h2v4h3v3h4v3h5v3h6v2h4v2h-8v-2h-6v-3h-4v-2h-4v-4h-2z"/>
+      <path fill="#33204f" d="M39 8h3v2h3v2h3V9h2V6h2V3h2v23h-3v-3h-3v-2h-5v-4h-2v-4h-2z"/>
+      <path fill="#e89851" d="M41 11h2v2h4v2h3v-4h2V7h2v15h-3v-3h-6v-3h-2v-2h-2z"/>
+      <path fill="#ffe2a2" d="M44 14h4v2h3v-5h2V7h1v12h-3v-2h-4v-1h-3z"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h108v66H0z"/>
+  <path fill="#ffddd1" d="M9 19h2v2H9zM30 5h2v2h-2zM80 7h2v2h-2zM98 21h2v2h-2zM6 10h2v2H6z"/>
+  <path fill="#e096b6" d="M0 24h9v-2h5v3h11v2H0zM88 25h8v-2h12v4H88z"/>
+  <use href="#half"/><use href="#half" transform="translate(108 0) scale(-1 1)"/>
+  <path fill="#2b1a45" d="M52 38h4v3h2v4h-2v4h-1v3h-2v-3h-1v-4h-2v-4h2z"/>
+  <path fill="#ffc467" d="M52 42h4v3h-1v3h-2v-3h-1z"/>
+  <path fill="#f95389" d="M53 13h2v2h1v3h-1v2h-2v-2h-1v-3h1z"/>
+</svg>

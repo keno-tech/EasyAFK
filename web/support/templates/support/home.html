@@ -1,0 +1,73 @@
+{% extends "support/base.html" %}
+{% load static %}
+{% block title %}{% if th %}ศูนย์ช่วยเหลือ{% else %}Help center{% endif %} · EasyAFK Pro{% endblock %}
+{% block layout %}help-home{% endblock %}
+{% block help %}
+<header class="help-header">
+  <div>
+    <p class="eyebrow">EasyAFK Pro</p>
+    <h1>{% if th %}ศูนย์ช่วยเหลือ{% else %}Help center{% endif %}</h1>
+  </div>
+  <label class="help-search" hidden>
+    <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input type="search" autocomplete="off" maxlength="80" aria-label="{% if th %}ค้นหาในคู่มือ{% else %}Search the guide{% endif %}"
+           placeholder="{% if th %}ลองค้นหา “คีย์” หรือ “WSL”{% else %}Search for “key” or “WSL”{% endif %}">
+  </label>
+</header>
+<div class="help-grid">
+  <aside>
+    <nav aria-label="{% if th %}หัวข้อช่วยเหลือ{% else %}Help topics{% endif %}" class="help-nav">
+      <a href="#setup"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>{% if th %}ติดตั้งบน Windows{% else %}Windows setup{% endif %}</a>
+      <a href="#shortcuts"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>{% if th %}แป้นพิมพ์ลัด{% else %}Keyboard shortcuts{% endif %}</a>
+      <a href="#license"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="7" cy="15" r="5"/><path d="m11 11 9-9m-4 4 3 3m-6 0 2 2"/></svg>{% if th %}สิทธิ์และการชำระเงิน{% else %}License &amp; billing{% endif %}</a>
+      <a href="#troubleshooting"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>{% if th %}แก้ไขปัญหา{% else %}Troubleshooting{% endif %}</a>
+      <a href="#faq"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M9.5 8a2.5 2.5 0 1 1 4 2L12 11v.5m0 3h.01"/></svg>{% if th %}คำถามที่พบบ่อย{% else %}FAQ{% endif %}</a>
+    </nav>
+    <section class="help-panel help-contact">
+      <h2>{% if th %}ยังติดปัญหาอยู่ไหม{% else %}Still need help?{% endif %}</h2>
+      {% if user.is_authenticated %}
+        <a class="button primary small" href="{% url 'support:new' %}">{% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %}</a>
+        <a href="{% url 'support:tickets' %}">{% if th %}คำขอของฉัน{% else %}My tickets{% endif %}</a>
+      {% else %}
+        <a class="button primary small" href="{% url 'support:new' %}">{% if th %}เข้าสู่ระบบเพื่อติดต่อทีมงาน{% else %}Sign in for support{% endif %}</a>
+        <p>{% if th %}เข้าสู่ระบบไม่ได้ใช่ไหม{% else %}Can’t sign in?{% endif %}<br><a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+      {% endif %}
+    </section>
+  </aside>
+  <article class="help-guide">
+    <p class="help-empty" hidden role="status">{% if th %}ไม่พบหัวข้อที่ตรงกัน ลองใช้คำสั้นลง หรือ{% else %}No matching topics. Try a shorter search or{% endif %} <button type="button">{% if th %}แสดงทุกหัวข้อ{% else %}show all topics{% endif %}</button></p>
+    <section id="setup">
+      <h2>{% if th %}ติดตั้งบน Windows{% else %}Windows setup{% endif %}</h2>
+      <div class="help-spec">
+        <h3>{% if th %}ก่อนเริ่มติดตั้ง{% else %}Before you install{% endif %}</h3>
+        <p>{% if th %}ใช้ Windows 11 หรือ Windows 10 22H2 แบบ 64 บิต (x64) พร้อม WSL 2 รุ่นล่าสุด, .NET Framework 4.8 และ Edge WebView2 เปิด Virtualization และเตรียมพื้นที่ว่างอย่างน้อย 20 GiB การติดตั้งครั้งแรกต้องดาวน์โหลดหลาย GB และต้องออนไลน์เพื่อตรวจสอบสิทธิ์ Pro{% else %}Use 64-bit (x64) Windows 11 or Windows 10 22H2 with current WSL 2, .NET Framework 4.8 and Edge WebView2. Enable virtualization and leave at least 20 GiB free. You’ll need internet for several GB of downloads and ongoing Pro verification.{% endif %}
+        <a href="/download/#requirements">{% if th %}ดูสิ่งที่จะติดตั้ง{% else %}What changes on my PC?{% endif %}</a></p>
+      </div>
+      <ol class="help-steps">
+        {% if th %}
+          <li><strong>ดาวน์โหลดตัวติดตั้ง Pro</strong><p>เข้าสู่ระบบด้วยอีเมลที่ใช้ทดลองหรือสมัครสมาชิก แล้ว<a href="/download/">ดาวน์โหลด EasyAFKSetup.exe</a> เปิดไฟล์และเลือก <b>Install</b></p></li>
+          <li><strong>รอให้ติดตั้งเสร็จ</strong><p>Windows อาจขอสิทธิ์ผู้ดูแลเพื่อติดตั้ง WSL หากต้องรีสตาร์ต ให้เปิด <b>EasyAFK Pro</b> จากเดสก์ท็อปอีกครั้ง โปรแกรมจะสร้างระบบใน Ubuntu และเปิดแดชบอร์ดที่ <code>127.0.0.1:8765</code> เปิดตัวโปรแกรมทิ้งไว้หรือย่อหน้าต่าง</p></li>
+          <li><strong>เปิดใช้งานเครื่องนี้</strong><p>ไปที่<a href="/account/">บัญชี EasyAFK</a> เลือก <b>แสดงคีย์</b> แล้วคัดลอกไปวางในแดชบอร์ดบนเครื่องนี้เท่านั้น จากนั้นเลือก <b>เปิดใช้งาน Pro</b></p></li>
+          <li><strong>เพิ่มบัญชีสำหรับทดสอบ</strong><p>เมื่อได้รับอนุญาตให้ทดสอบแล้ว เลือก <b>Add account</b> เข้าสู่ระบบบนหน้า Roblox ในหน้าต่างแยก เลือกเกมแล้วกด <b>Start</b> หาก Roblox ปฏิเสธการเชื่อมต่อ ให้หยุดและอ่าน<a href="/terms/#roblox">ข้อจำกัดการใช้งาน</a></p></li>
+        {% else %}
+          <li><strong>Download the Pro installer</strong><p>Sign in with the email linked to your trial or subscription. <a href="/download/">Download EasyAFKSetup.exe</a>, open it and choose <b>Install</b>.</p></li>
+          <li><strong>Let setup finish</strong><p>Windows may ask for administrator approval for WSL. After any required restart, reopen <b>EasyAFK Pro</b> from your desktop. The launcher builds in Ubuntu and opens the dashboard at <code>127.0.0.1:8765</code>. Keep the launcher open or minimized.</p></li>
+          <li><strong>Activate this PC</strong><p>In <a href="/account/">your EasyAFK account</a>, choose <b>Show key</b>. Copy it only to your local dashboard, then choose <b>Activate Pro</b>.</p></li>
+          <li><strong>Add a test account</strong><p>For authorized testing, choose <b>Add account</b> and sign in on the Roblox page in the separate window. Pick a game and choose <b>Start</b>. If Roblox declines the session, stop and review the <a href="/terms/#roblox">usage restrictions</a>.</p></li>
+        {% endif %}
+      </ol>
+    </section>
+    <section id="shortcuts">
+      <h2>{% if th %}แป้นพิมพ์ลัดในแดชบอร์ด{% else %}Dashboard shortcuts{% endif %}</h2>
+      <dl class="help-keys">
+        <div><dt><kbd>/</kbd></dt><dd>{% if th %}ค้นหาบัญชี เกม หรือ Place ID เมื่อไม่ได้พิมพ์หรือควบคุมเกม{% else %}Search accounts, games or Place IDs while outside text fields and game control.{% endif %}</dd></div>
+        <div><dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd></dt><dd>{% if th %}เลื่อนดูเกมที่แนะนำแล้วเลือกเกม{% else %}Move through game suggestions and select a result.{% endif %}</dd></div>
+        <div><dt><kbd>Alt</kbd> + <kbd>1–9</kbd></dt><dd>{% if th %}สลับไปควบคุมจอที่เลือกในโหมดแบ่งจอ{% else %}Switch control to an occupied screen in Side by side.{% endif %}</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>{% if th %}หยุดควบคุมโดยไม่ปิดเกม หรือปิดรายการเกมที่แนะนำ{% else %}Release control without ending a session, or dismiss game suggestions.{% endif %}</dd></div>
+      </dl>
+    </section>
+    {% include "support/questions.html" %}
+  </article>
+</div>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script src="{% static 'support/guide.js' %}" defer></script>{% endblock %}

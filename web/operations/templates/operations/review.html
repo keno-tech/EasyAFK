@@ -1,0 +1,26 @@
+{% extends "operations/base.html" %}
+{% block title %}Review action{% endblock %}
+{% block content %}
+<section class="card single">
+  <span class="eyebrow">Account #{{ customer.pk }}</span>
+  <h1>{% if action == "rotate" %}Replace key?{% elif action == "unlink" %}Remove PC?{% else %}Resend instructions?{% endif %}</h1>
+  <strong>{{ customer.email }}</strong>
+  {% if action == "rotate" %}
+    <p>The current key will stop working. All linked PCs ({{ count }}) will need the new key. The customer will receive instructions by email.</p>
+  {% elif action == "unlink" %}
+    <p>Removing <strong>{{ device.name }} (#{{ device.pk }})</strong> frees one slot. The key will still work. Replace the key instead if it has been exposed.</p>
+  {% else %}
+    <p>The email worker will send the download link and instructions to this address. The key will stay in the customer’s account.</p>
+  {% endif %}
+  <form method="post" class="fields">
+    {% csrf_token %}<input type="hidden" name="confirmation" value="{{ confirmation }}">
+    <label>Reason<select name="reason" required>
+      <option value="">Select a reason</option>
+      {% for value, label in reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+    </select></label>
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required>I verified the request and the customer’s identity.</label>
+    <button {% if action != "resend" %}class="warn"{% endif %}>{% if action == "rotate" %}Replace key and unlink all PCs{% elif action == "unlink" %}Remove this PC{% else %}Queue email{% endif %}</button>
+    <a href="{% url 'operations:customer' customer.pk %}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

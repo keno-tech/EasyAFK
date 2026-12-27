@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% load static %}
+{% block head %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'support/help.css' %}">
+{% endblock %}
+{% block content %}
+<div class="container help {% block layout %}help-narrow{% endblock %}">
+  {% block help %}{% endblock %}
+</div>
+{% endblock %}

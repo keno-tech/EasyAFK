@@ -1,0 +1,7 @@
+{% if page.has_other_pages %}
+<nav class="help-pager" aria-label="{% if th %}เลือกหน้า{% else %}Pages{% endif %}">
+  {% if page.has_previous %}<a href="?{% if staff and state %}state={{ state }}&amp;{% endif %}page={{ page.previous_page_number }}">← {% if th %}ก่อนหน้า{% else %}Previous{% endif %}</a>{% endif %}
+  <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?{% if staff and state %}state={{ state }}&amp;{% endif %}page={{ page.next_page_number }}">{% if th %}ถัดไป{% else %}Next{% endif %} →</a>{% endif %}
+</nav>
+{% endif %}

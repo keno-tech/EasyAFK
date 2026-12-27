@@ -82,10 +82,12 @@ dd, .muted, .state, .account-place, .filters, input[type=number] { font-variant-
 
 /* Header */
 .topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 32px; padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .brand > .icon { width: 26px; height: 26px; color: var(--accent); }
 .brand h1 { font-size: 1.3rem; letter-spacing: -.035em; font-weight: 750; }
 .brand .link { margin-left: 6px; }
+#language { min-height: 30px; padding: 4px 10px; font-size: .9rem; }
+html:lang(th) :is(h1, h2, h3, .button, .segmented button) { line-height: 1.45; letter-spacing: normal; }
 .totals { display: flex; gap: 24px; }
 .totals div { display: flex; align-items: baseline; gap: 8px; }
 .totals dt { color: var(--muted); font-size: .85rem; }
@@ -380,6 +382,23 @@ input[type=number], .type-form input { width: 100%; min-height: 36px; padding: 0
 /* Dialogs */
 dialog { width: min(440px, calc(100vw - 32px)); padding: 22px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; }
 dialog::backdrop { background: rgb(4 7 11 / .74); }
+#pro { padding: 3px 9px; background: var(--accent-tint); border: 1px solid #2f665a; color: var(--accent); border-radius: 6px; font-weight: 650; }
+#pro[data-locked=true] { border-color: #75552b; background: #382c19; color: var(--live); }
+#pro-dialog { padding: 0; box-shadow: 0 24px 72px rgb(0 0 0 / .5); }
+.pro-header { display: flex; align-items: center; padding: 12px 14px 12px 24px; gap: 8px; border-bottom: 1px solid var(--line); }
+.pro-header .icon { color: var(--accent); }
+.pro-header .icon-only .icon { color: var(--muted); }
+#pro-language { margin-left: auto; }
+.pro-body { display: grid; gap: 14px; padding: 24px; }
+.pro-body h2 { font-size: 1.55rem; letter-spacing: -.025em; }
+.pro-body:lang(th) h2 { line-height: 1.5; letter-spacing: normal; }
+.pro-body .muted { padding-top: 16px; border-top: 1px solid var(--line); }
+#pro-key { width: 100%; height: 44px; padding: 0 12px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--control); font: 1rem var(--mono); }
+#pro-submit { width: 100%; margin-top: 14px; min-height: 44px; }
+#pro-problem { color: var(--bad); }
+#pro-problem:empty { display: none; }
+#pro-linked .button { flex: 1 1 auto; }
+#pro-account { color: var(--accent); text-underline-offset: 4px; justify-self: center; }
 #confirm p { margin: 8px 0 22px; color: var(--muted); overflow-wrap: anywhere; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 #remove-profile { margin-right: auto; }
@@ -476,6 +495,10 @@ dialog::backdrop { background: rgb(4 7 11 / .74); }
   .profile-head { padding-left: 16px; }
   .dialog-actions .button { flex: 1 1 auto; }
   .toasts { right: 14px; bottom: 14px; width: calc(100vw - 28px); }
+}
+@media (max-width: 360px) {
+  .actions .segmented .icon { display: none; }
+  .actions .segmented button { padding-inline: 6px; }
 }
 @media (pointer: coarse) {
   .segmented button, .segmented label > span { min-height: 38px; }

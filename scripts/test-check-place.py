@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 script = Path(__file__).with_name("check-place").read_text()
+assert "--ulimit core=1:1" in script, "Use the Linux core limit that also suppresses WSL's piped dumps"
 report = script.split("    unset session\n", 1)[1].split("\n' check-place", 1)[0]
 held = "[deeplink] outcome: Held\n[progress] "
 summary = "[engine] run complete: home_ready=1 games_loaded=1 flags_failed=0 last_place="

@@ -1,0 +1,47 @@
+{% extends "support/base.html" %}
+{% block title %}{% if staff %}{% if th %}คิวคำขอ{% else %}Support queue{% endif %}{% elif th %}คำขอของฉัน{% else %}My tickets{% endif %} · EasyAFK Pro{% endblock %}
+{% block help %}
+{% if staff %}
+  <a class="help-back" href="{% url 'operations:index' %}">← {% if th %}หน้าจัดการสำหรับเจ้าหน้าที่{% else %}Staff portal{% endif %}</a>
+  <header class="help-header">
+    <h1>{% if th %}คิวคำขอ{% else %}Support queue{% endif %}</h1>
+    <form action="{% url 'operations:logout' %}" method="post">{% csrf_token %}
+      <button class="button small">{% if th %}ออกจากระบบเจ้าหน้าที่{% else %}Sign out of staff portal{% endif %}</button>
+    </form>
+  </header>
+  <nav class="help-tabs" aria-label="{% if th %}กรองตามสถานะ{% else %}Filter by status{% endif %}">
+    {% for value in states %}
+      <a href="?state={{ value }}" {% if state == value %}aria-current="page"{% endif %}>{% include "support/state.html" with state=value %}</a>
+    {% endfor %}
+  </nav>
+{% else %}
+  <a class="help-back" href="{% url 'support:home' %}">← {% if th %}ศูนย์ช่วยเหลือ{% else %}Help center{% endif %}</a>
+  <header class="help-header">
+    <h1>{% if th %}คำขอของฉัน{% else %}My tickets{% endif %}</h1>
+    <a class="button primary" href="{% url 'support:new' %}">{% if th %}ส่งคำขอใหม่{% else %}Open a ticket{% endif %}</a>
+  </header>
+{% endif %}
+<div class="help-panel help-list">
+  {% for ticket in page %}
+    <a class="help-row" href="{% if staff %}{% url 'support:staff_ticket' ticket.pk %}{% else %}{% url 'support:ticket' ticket.pk %}{% endif %}">
+      <div>
+        <p class="help-meta"><code>#{{ ticket.reference }}</code> · {{ ticket.topic_label }}{% if staff %} · {{ ticket.language|upper }} · {{ ticket.owner.email }}{% endif %}</p>
+        <strong dir="auto">{{ ticket.subject }}</strong>
+      </div>
+      <div class="help-when">
+        {% include "support/state.html" with state=ticket.state %}
+        <time datetime="{{ ticket.updated_at|date:'c' }}">{{ ticket.updated_at|date:"j M Y H:i" }} UTC</time>
+      </div>
+    </a>
+  {% empty %}
+    <div class="help-empty">
+      {% if staff %}{% if th %}ไม่มีคำขอในสถานะนี้{% else %}No tickets with this status.{% endif %}
+      {% else %}
+        <h2>{% if th %}ยังไม่มีคำขอ{% else %}No tickets yet{% endif %}</h2>
+        <p>{% if th %}ส่งคำขอเพื่ออธิบายปัญหาและติดตามคำตอบจากทีมงานที่นี่{% else %}Open a ticket to describe an issue and follow the conversation here.{% endif %}</p>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+{% include "support/pager.html" %}
+{% endblock %}

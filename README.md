@@ -1,5 +1,19 @@
 # EasyAFK
 
+## EasyAFK Pro
+
+The [English and Thai storefront](web/README.md) sells subscriptions to
+**EasyAFK for Windows**. After Stripe confirms a trial or payment, customers
+download the Pro installer, copy their key and activate the local dashboard.
+The [deployment guide](web/DEPLOY.md) covers billing and release packaging.
+
+The ordinary community build stays available without a subscription. Roblox's
+[third-party program rules](https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account)
+prohibit running multiple clients on one device and automated play. EasyAFK
+is unofficial. Review these restrictions before launch.
+
+## Project background
+
 EasyAFK is a fork of [bananamort/Tonic](https://github.com/bananamort/Tonic). Folders,
 commands and packages still use the name tonic. This fork starts at
 `4bc730e5`. The first milestone is a repeatable Linux build and a local
@@ -203,16 +217,18 @@ game can exceed it and exit. Monitor the VM separately when adding clients.
   or sooner if a menu was in the way. That needs this page open, and never happens
   while you control an account. Point at a tag to see when it was last confirmed.
 - **Always be in a raid** keeps an account at one raid boss in Anime Pixel Legends. Open
-  the account, turn it on under **Raid boss** and pick the boss and difficulty. After a
+  the account and choose Arsenal Horror, Siege Golem or Owl Empress under
+  **Raid boss**. Pick Normal, Nightmare or Abyss and turn on the switch. After a
   disconnect the game puts an account in Infinite. EasyAFK then opens the game's own menu,
   picks your boss, turns on Auto Raid and presses Play Solo. This also works with this page
   closed, as long as EasyAFK itself runs. A new choice leaves the raid that is going on
   once, without its drop, because EasyAFK cannot see which boss it is. It checks every 10
-  minutes and never touches an account while you use it or for 3 minutes after. It goes by
-  the colours, places and artwork in the menu, not by words, so the game may be in any
-  language. It leaves the offer to revive a fallen team for Robux alone. If the game
-  changes its menu, EasyAFK clicks nothing it does not recognise and the tag says **Raid
-  problem**. Point at it to see why. The choices are saved by account name in
+  minutes and never touches an account while you use it or for 3 minutes after. EasyAFK
+  recognises all three bosses by their portraits. If you previously selected Twin Devils,
+  choose a new boss and turn the switch on again. EasyAFK leaves the offer to revive a
+  fallen team for Robux alone. If the game changes its menu, EasyAFK skips unfamiliar
+  controls and the tag says **Raid problem**. Point at it to see why. The choices are
+  saved by account name in
   `~/.config/easyafk/raids.json`.
 - **Player list and chat** of Roblox are closed soon after an account joins Anime Pixel
   Legends. It has to be soon: a parked client is so slow that Roblox stops the scripts of

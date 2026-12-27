@@ -1,0 +1,11 @@
+# Direct Internet ingress only. Never trust a client-supplied proxy chain.
+{$SITE_URL} {
+	reverse_proxy web:8000 {
+		header_up X-Real-IP {remote_host}
+		header_up -Forwarded
+		header_up -X-Forwarded-Ssl
+		header_up -X-Forwarded-Protocol
+		header_up -X-Forwarded-Port
+		# Caddy replaces X-Forwarded-Proto, -For and -Host by default.
+	}
+}

@@ -1,0 +1,23 @@
+{% extends "operations/base.html" %}
+{% block title %}Staff sign-in{% endblock %}
+{% block content %}
+<section class="card single">
+  <span class="eyebrow">Staff access · {% if verify %}2 of 2{% else %}1 of 2{% endif %}</span>
+  <h1>{% if verify %}Check your email{% else %}Staff sign-in{% endif %}</h1>
+  <p>{% if verify %}Enter the eight-digit code sent to your staff email. It expires in five minutes.{% else %}Use your staff credentials. We’ll send a one-time code to your work email.{% endif %}</p>
+  {% if error %}<p role="alert" class="notice error">{{ error }}</p>{% endif %}
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {% if verify %}
+      <label>Verification code<input required name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" autofocus></label>
+      <button>Verify and sign in</button>
+      <a href="{% url 'operations:login' %}">Restart sign-in</a>
+    {% else %}
+      <label>Staff username<input required name="username" maxlength="150" autocomplete="username" autofocus></label>
+      <label>Password<input required name="password" type="password" autocomplete="current-password"></label>
+      <button>Continue</button>
+      <a href="/login/">Go to customer sign-in</a>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

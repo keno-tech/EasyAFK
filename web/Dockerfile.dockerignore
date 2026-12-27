@@ -1,0 +1,16 @@
+# Only send application sources to the builder. Keep credentials, state and ZIPs local.
+*
+!pyproject.toml
+!uv.lock
+!manage.py
+!config/
+!accounts/
+!billing/
+!operations/
+!support/
+!preferences/
+!templates/
+!static/
+**/__pycache__/
+**/*.pyc
+**/.env*

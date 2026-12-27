@@ -1,0 +1,53 @@
+{% extends "support/base.html" %}
+{% block title %}{% if th %}คำขอ{% else %}Ticket{% endif %} #{{ ticket.reference }} · EasyAFK Pro{% endblock %}
+{% block help %}
+{% if staff %}
+  <a class="help-back" href="{% url 'support:queue' %}?state={{ ticket.state }}">← {% if th %}คิวคำขอ{% else %}Support queue{% endif %}</a>
+{% else %}
+  <a class="help-back" href="{% url 'support:tickets' %}">← {% if th %}คำขอของฉัน{% else %}My tickets{% endif %}</a>
+{% endif %}
+<header class="help-header help-thread">
+  <div>
+    <p class="help-meta"><code>#{{ ticket.reference }}</code> · {{ topic }}{% if staff %} · {{ ticket.language|upper }} · {{ ticket.owner.email }}{% endif %}</p>
+    <h1 dir="auto">{{ ticket.subject }}</h1>
+  </div>
+  {% include "support/state.html" with state=ticket.state %}
+</header>
+{% include "support/issue.html" %}
+<section class="help-panel help-list" aria-label="{% if th %}บทสนทนา{% else %}Conversation{% endif %}">
+  {% for entry in page %}
+    <article class="help-message">
+      <div>
+        <strong{% if entry.by_staff %} class="help-agent"{% endif %}>
+          {% if entry.by_staff %}{% if th %}ทีมงาน EasyAFK{% else %}EasyAFK Support{% endif %}
+          {% elif staff %}{% if th %}ลูกค้า{% else %}Customer{% endif %}
+          {% elif th %}คุณ{% else %}You{% endif %}
+        </strong>
+        <time datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:"j M Y H:i" }} UTC</time>
+      </div>
+      <p dir="auto">{{ entry.body }}</p>
+    </article>
+  {% endfor %}
+</section>
+{% include "support/pager.html" %}
+{% if ticket.state == "closed" %}
+  <p class="help-end">{% if th %}คำขอนี้ปิดแล้ว{% else %}This ticket is closed.{% endif %}
+  {% if not staff %}<a href="{% url 'support:new' %}">{% if th %}ส่งคำขอใหม่{% else %}Open another ticket{% endif %}</a>{% endif %}</p>
+{% elif not page.has_next %}
+  <form class="help-panel help-form" method="post" autocomplete="off">
+    {% csrf_token %}
+    {% include "support/body.html" %}
+    <div class="help-actions">
+      <button class="button primary" name="action" value="reply">{% if th %}ส่งข้อความตอบกลับ{% else %}Send reply{% endif %}</button>
+    </div>
+  </form>
+  <details class="help-close">
+    <summary>{% if th %}ปิดคำขอ{% else %}Close ticket{% endif %}</summary>
+    <form method="post" class="help-actions">
+      {% csrf_token %}
+      <p>{% if th %}เมื่อปิดแล้วจะอ่านได้อย่างเดียว{% else %}Closing makes this conversation read-only.{% endif %}</p>
+      <button class="button small" name="action" value="close">{% if th %}ยืนยันการปิดคำขอ{% else %}Confirm closure{% endif %}</button>
+    </form>
+  </details>
+{% endif %}
+{% endblock %}

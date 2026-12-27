@@ -1,0 +1,45 @@
+{% extends "shell.html" %}
+{% block title %}{% if th %}ความเป็นส่วนตัว{% else %}Privacy{% endif %} · EasyAFK Pro{% endblock %}
+{% block content %}
+<article class="container workspace reading">
+  <p class="eyebrow">EasyAFK Pro</p>
+  {% if th %}
+    <h1>นโยบายความเป็นส่วนตัว</h1>
+    <p>เราใช้อีเมลเพื่อส่งรหัสเข้าสู่ระบบ จัดการการสมัครสมาชิก และแจ้งเมื่อคีย์ของคุณพร้อมใช้งาน เว็บไซต์ใช้คุกกี้สำหรับการเข้าสู่ระบบ ความปลอดภัย และภาษาที่คุณเลือก</p>
+    <h2>การเปิดใช้งาน Pro</h2>
+    <p>เมื่อเปิดใช้งาน แดชบอร์ดจะส่งคีย์ รหัสสุ่มประจำการติดตั้ง และชื่อทั่วไป เช่น “Windows PC” มายังบริการตรวจสอบสิทธิ์ จากนั้นจะใช้โทเคนประจำเครื่องเพื่อตรวจสอบสิทธิ์เมื่อเปิดโปรแกรมและทุกสองสามนาทีระหว่างใช้งาน</p>
+    <p>เราเก็บชื่อเครื่อง วันที่เปิดใช้งาน และค่าแฮชของรหัสการติดตั้งและโทเคนเพื่อจำกัดจำนวนเครื่องที่เปิดใช้งานพร้อมกัน คุณเปลี่ยนชื่อหรือนำเครื่องออกได้ใน<a href="/account/">หน้าบัญชี</a> การเปลี่ยนคีย์จะยกเลิกการเปิดใช้งานทุกเครื่อง</p>
+    <p>เพื่อตรวจสอบการใช้คีย์ผิดปกติ เราเก็บยอดรวมการเชื่อมโยงเครื่องและจำนวนครั้งที่เชื่อมโยงเกินกำหนดของแต่ละบัญชีเป็นรายวัน 14 วัน</p>
+    <p>เราเก็บเวลาตรวจสอบสิทธิ์ล่าสุดโดยประมาณของพีซีแต่ละเครื่อง และบันทึกกิจกรรมด้านความปลอดภัย เช่น การเข้าสู่ระบบ การแสดงคีย์ และการเชื่อมต่อพีซี เป็นเวลา 30 วัน</p>
+    <p>ดูประวัติ ออกจากระบบเบราว์เซอร์อื่น ดาวน์โหลดข้อมูลบัญชี หรือลบการตั้งค่าที่สำรองไว้ได้ใน<a href="/account/security/">หน้าความปลอดภัย</a></p>
+    <h2>การตั้งค่าและการขอความช่วยเหลือ</h2>
+    <p>หากคุณเลือกสำรองการตั้งค่า เราจะบันทึกภาษาและตัวเลือกการแสดงผลของแดชบอร์ดไว้ในบัญชี คุณลบข้อมูลนี้ได้จากเมนู Pro เมื่อคุณติดต่อฝ่ายสนับสนุน เราจะเก็บหัวข้อและข้อความไว้ให้ทีมงานช่วยแก้ปัญหา โปรดอย่าส่งรหัสผ่าน คุกกี้ หรือคีย์เปิดใช้งานให้เรา</p>
+    <h2>ข้อมูล Roblox บนเครื่องของคุณ</h2>
+    <p>คุณเข้าสู่ระบบ Roblox บนหน้าเว็บของ Roblox ในหน้าต่างแยกที่เปิดจากตัวโปรแกรมบน Windows ตัวโปรแกรมบันทึกชื่อผู้ใช้ รหัสผู้ใช้ และเซสชันไว้ในไฟล์เข้ารหัสบนเครื่อง โปรแกรมอื่นที่ทำงานด้วยบัญชี Windows เดียวกันอาจเข้าถึงไฟล์นี้ได้</p>
+    <p>ข้อมูลบัญชี Roblox รหัสผ่าน คุกกี้เซสชัน และภาพเกมจะไม่ถูกส่งมายังเว็บไซต์สมาชิกหรือ Stripe การลบบัญชีที่บันทึกไว้ในตัวโปรแกรมจะลบสำเนาในเครื่อง หากต้องการออกจากระบบ ให้จัดการเซสชันในการตั้งค่า Roblox</p>
+    <p>เราส่งอีเมลแจ้งเตือนก่อนหมดช่วงทดลองใช้และเมื่อสถานะสมาชิกเปลี่ยน ระบบจะลบประวัติการจัดส่งซึ่งเก็บประเภทและเวลาส่งหลังดำเนินการเสร็จ 35 วัน</p>
+    <h2>ผู้ให้บริการและสิทธิ์ของคุณ</h2>
+    <p>Stripe รับข้อมูลบัตรโดยตรง เราเก็บข้อมูลอ้างอิงการเรียกเก็บเงิน ราคา และสถานะสมาชิกเพื่อจัดการสิทธิ์ ผู้ให้บริการอีเมลนำส่งข้อความของเรา ผู้ให้บริการโฮสติ้งประมวลผลคำขอและที่อยู่ IP เพื่อความปลอดภัยและจำกัดจำนวนคำขอ</p>
+    <p>หากต้องการขอเข้าถึง แก้ไข หรือลบข้อมูล โปรดติดต่อเรา เราอาจต้องเก็บข้อมูลการชำระเงินบางรายการเพื่อการบัญชีหรือปฏิบัติตามกฎหมาย</p>
+  {% else %}
+    <h1>Privacy notice</h1>
+    <p>We use your email to send sign-in codes, manage your subscription and tell you when your activation key is ready. This website uses cookies for sign-in, security and your language preference.</p>
+    <h2>Pro activation</h2>
+    <p>When you activate Pro, the dashboard sends your key, a random installation ID and a generic label such as “Windows PC” to our licensing service. It then uses a device token to verify your subscription at startup and every few minutes while running.</p>
+    <p>We store the PC label, activation date and hashes of the installation ID and token to enforce the activation limit. You can rename or remove a PC in <a href="/account/">your account</a>. Replacing your key revokes all existing activations.</p>
+    <p>To spot unusual key use, we keep 14 days of daily counts of new PC links and attempts that reached your account’s PC limit.</p>
+    <p>We keep an approximate last verification time per linked PC and 30 days of security activity such as sign-ins, key views and activation changes. The activity list excludes IP addresses, browser identifiers and key values.</p>
+    <p>Use <a href="/account/security/">Security and data</a> to review activity, sign out other browsers, download your account data or delete your display backup.</p>
+    <h2>Preferences and support</h2>
+    <p>If you choose to back up preferences, we store your language and dashboard display settings in your account. You can delete that backup from the Pro menu. When you contact support, we store your ticket subject and messages so authorized staff can help you. Never include passwords, cookies or activation keys.</p>
+    <h2>Roblox data on your PC</h2>
+    <p>You sign in on a Roblox page in a separate window opened by the Windows launcher. The launcher saves your username, user ID and session in an encrypted file on your PC. Other programs running as your Windows user may be able to access it.</p>
+    <p>The launcher never sends your Roblox account details, password, session cookies or game images to the subscription site or Stripe. Removing a saved account in the launcher deletes the local copy. To end the Roblox session, sign out in Roblox settings.</p>
+    <p>We email trial reminders and subscription changes. Delivery records contain scheduling details and the type of notice. Completed records are removed after 35 days by the maintenance worker.</p>
+    <h2>Providers and your choices</h2>
+    <p>Stripe collects your card details directly. We store billing references, your plan price and subscription status to manage access. Our email provider delivers account messages. Our hosting provider processes requests and IP addresses for security and rate limiting.</p>
+    <p>Contact us to request access, correction or deletion of your information. We may need to keep some billing records for accounting or legal obligations.</p>
+  {% endif %}
+  <p><a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+</article>
+{% endblock %}

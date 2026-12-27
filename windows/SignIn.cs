@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using static Ui;
 
 /// <summary>Load WebView2 from inside the executable, so EasyAFK stays a single file.</summary>
 internal static class EmbeddedBrowser
@@ -41,7 +42,7 @@ internal static class EmbeddedBrowser
     {
         if (ready) return;
         string arch = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
-        byte[] loader = Read("WebView2Loader." + arch + ".dll") ?? throw new PlatformNotSupportedException("Browser sign-in needs 64-bit Windows.");
+        byte[] loader = Read("WebView2Loader." + arch + ".dll") ?? throw new PlatformNotSupportedException(T("Browser sign-in needs 64-bit Windows.", "การเข้าสู่ระบบในเบราว์เซอร์ต้องใช้ Windows แบบ 64 บิต"));
         Directory.CreateDirectory(folder);
         File.WriteAllBytes(Path.Combine(folder, "WebView2Loader.dll"), loader);
         CoreWebView2Environment.SetLoaderDllFolderPath(folder);
@@ -63,7 +64,7 @@ internal sealed class SignInForm : Form
     public SignInForm(string folder)
     {
         this.folder = folder;
-        Text = "Sign in to Roblox";
+        Text = T("Sign in to Roblox", "เข้าสู่ระบบ Roblox");
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -91,7 +92,7 @@ internal sealed class SignInForm : Form
             var core = view.CoreWebView2;
             core.Settings.IsPasswordAutosaveEnabled = core.Settings.IsGeneralAutofillEnabled = false;
             // Show the address, so a page that is not Roblox can be recognized.
-            core.SourceChanged += (s, e) => Text = "Sign in to Roblox · " + new Uri(core.Source).GetLeftPart(UriPartial.Path);
+            core.SourceChanged += (s, e) => Text = T("Sign in to Roblox · ", "เข้าสู่ระบบ Roblox · ") + new Uri(core.Source).GetLeftPart(UriPartial.Path);
             // A browser from the previous sign-in may still be closing with its account signed in.
             core.CookieManager.DeleteAllCookies();
             core.Navigate("https://www.roblox.com/login");
@@ -127,8 +128,8 @@ internal sealed class SignInForm : Form
     {
         if (IsDisposed) return; // Closing the window interrupts whatever was running.
         Error = e is WebView2RuntimeNotFoundException
-            ? new InvalidOperationException("Install Microsoft Edge WebView2 Runtime to sign in here, or use Paste session.", e)
-            : e is TaskCanceledException ? new HttpRequestException("Roblox did not answer in time. Try again.", e) : e;
+            ? new InvalidOperationException(T("Install Microsoft Edge WebView2 Runtime to sign in here.", "ติดตั้ง Microsoft Edge WebView2 Runtime เพื่อเข้าสู่ระบบที่นี่"), e)
+            : e is TaskCanceledException ? new HttpRequestException(T("Roblox did not answer in time. Try again.", "Roblox ไม่ตอบสนองภายในเวลาที่กำหนด ลองอีกครั้ง"), e) : e;
         DialogResult = DialogResult.Abort;
     }
 }

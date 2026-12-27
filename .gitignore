@@ -48,3 +48,13 @@ cookies
 identity
 supervisor-state.json
 .envrc
+
+# Local subscription service, packages and credentials
+__pycache__/
+*.pyc
+.venv/
+*.sqlite3*
+web/.dev-key
+web/staticfiles/
+web/downloads/
+dashboard/service-url.txt

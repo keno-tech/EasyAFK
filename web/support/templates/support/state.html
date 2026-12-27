@@ -1,0 +1,5 @@
+<span class="help-state help-{{ state }}">
+  {% if state == "open" %}{% if th %}รอทีมงานตอบ{% else %}Awaiting support{% endif %}
+  {% elif state == "answered" %}{% if th %}ตอบแล้ว{% else %}Answered{% endif %}
+  {% elif th %}ปิดแล้ว{% else %}Closed{% endif %}
+</span>

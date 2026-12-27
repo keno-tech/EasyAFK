@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\windows\Play.cs;..\..\windows\SignIn.cs;..\..\windows\Accounts.cs" />
+    <Compile Include="..\..\windows\Play.cs;..\..\windows\SignIn.cs;..\..\windows\Accounts.cs;..\..\windows\Ui.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" IncludeAssets="compile" GeneratePathProperty="true" />
     <Reference Include="System.Windows.Forms" />

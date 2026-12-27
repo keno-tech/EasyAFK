@@ -17,8 +17,10 @@ from urllib.parse import quote
 
 import budget
 import checks
+import cloud_preferences
 import lane
 import raids
+import subscription
 import supervisor
 import watch
 import profile_lock
@@ -55,7 +57,11 @@ WATCH_RETRY = 1
 IMAGES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/split.js": ("split.js", "text/javascript"),
-          "/modes.js": ("modes.js", "text/javascript"), "/raids.js": ("raids.js", "text/javascript")}
+          "/modes.js": ("modes.js", "text/javascript"), "/raids.js": ("raids.js", "text/javascript"),
+          "/subscription.js": ("subscription.js", "text/javascript"),
+          "/preferences.js": ("preferences.js", "text/javascript"),
+          "/pro_updates.js": ("pro_updates.js", "text/javascript"),
+          "/locale.js": ("locale.js", "text/javascript")}
 
 
 def docker(*args, timeout=10):
@@ -417,7 +423,7 @@ def several(ids):
 
 
 class Fleet:
-    def __init__(self, demos, endpoint=""):
+    def __init__(self, demos, endpoint="", access=None):
         self.demos, self.endpoint = demos, endpoint
         self.launches = Launches()
         self.saved = saved_accounts.SavedAccounts()
@@ -429,9 +435,10 @@ class Fleet:
         self.scan_pool = ThreadPoolExecutor(max_workers=1)
         self.scan = None
         self.last_scan = 0.0
-        self.supervisor = supervisor.Supervisor(self.snapshot)
+        self.access = access or subscription.Subscription()
+        self.supervisor = supervisor.Supervisor(self.snapshot, allowed=self.access.allowed)
         self.checks = checks.Checks(self.passed)
-        self.raids = raids.Keeper(self.calm, self.look_lock)
+        self.raids = raids.Keeper(self.calm, self.look_lock, allowed=self.access.allowed)
 
     def listed(self, worker):
         return self.described(worker, worker.status())
@@ -546,7 +553,7 @@ class Fleet:
             return frame if isinstance(frame, bytes) else b""
 
         def follow(cid):
-            while not gone.is_set() and (worker := self.workers.get(cid)):
+            while not gone.is_set() and self.access.allowed() and (worker := self.workers.get(cid)):
                 asked, number = time.monotonic(), next(order)
                 image = picture(worker)
                 with turn:
@@ -608,10 +615,22 @@ class Fleet:
 
     def passed(self, cid):
         """The account got into a game in the Roblox app. The user may have asked to join again already."""
-        if self.needs_check(cid):
+        if self.access.allowed() and self.needs_check(cid):
             self.rejoin({"id": cid})
 
     def handle(self, body):
+        if body == {"op": "license"}:
+            return self.access.info()
+        if body == {"op": "license_check"}:
+            return self.access.verify()
+        if body == {"op": "license_deactivate"}:
+            return self.access.deactivate()
+        if body.get("op") == "preferences":
+            return cloud_preferences.handle(self.access, body)
+        if body.get("op") == "license_activate" and set(body) == {"op", "key"}:
+            return self.access.activate(body["key"])
+        if not self.access.allowed() and not cleanup_operation(body):
+            return {"error": "Activate EasyAFK Pro to continue.", "license": self.access.info()}
         can_launch = not self.demos and bool(sys.platform == "darwin" or saved_accounts.helper())
         if body.get("op") == "launch" and can_launch:
             return self.launches.start(body)
@@ -623,6 +642,8 @@ class Fleet:
             clients = list(self.pool.map(self.listed, self.snapshot()))
             result = {"canLaunch": can_launch, "clients": clients, "launch": self.launches.status(clients),
                       "nativePrompt": can_launch, "canSignIn": bool(can_launch and saved_accounts.helper())}
+            if self.access.origin is not None:
+                result["license"] = self.access.info()
             if result["canSignIn"]:
                 result.update(signin=self.saved.status(), accounts=self.saved.accounts(),
                               accountsProblem=self.saved.problem, canCheck=True, check=self.checks.status())
@@ -657,6 +678,16 @@ class Fleet:
             with self.lock:
                 self.last_scan = 0
         return result
+
+
+def cleanup_operation(body):
+    """Stopping, forgetting a login and releasing held inputs must work even after expiry."""
+    op = body.get("op")
+    return (op in ("list", "shutdown", "forget")
+            or op == "raid" and set(body) == {"op", "id"}
+            or op == "tune" and body.get("mode") == "minimal" and body.get("fps") == 1
+            or op == "send_key" and body.get("down") is False
+            or op == "send_mouse" and body.get("action") == "button-up")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -718,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise ValueError
-            if body.get("op") == "watch":
+            if body.get("op") == "watch" and self.server.fleet.access.allowed():
                 return self.stream(body)
             result = self.server.fleet.handle(body)
         except (TypeError, ValueError, RecursionError):
@@ -758,6 +789,7 @@ def main():
     try:
         for index in range(args.demo):
             demos.append(demo_worker(index))
+        server.fleet.access.start()
         server.fleet.supervisor.start()
         server.fleet.raids.start()
         print("Dashboard ready at http://" + server.host, flush=True)
@@ -766,6 +798,7 @@ def main():
         pass
     finally:
         server.server_close()
+        server.fleet.access.close()
         server.fleet.raids.close()
         server.fleet.supervisor.close()
         server.fleet.scan_pool.shutdown()

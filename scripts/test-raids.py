@@ -3,6 +3,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -22,11 +23,12 @@ A = "a" * 64
 IDLE = {"state": "in_game", "mode": "minimal", "fps": 1, "place_id": raids.PLACE}
 ABYSS = {"boss": "siege-golem", "difficulty": "abyss"}
 NORMAL = {"boss": "arsenal-horror", "difficulty": "normal"}
+OWL = {"boss": "owl-empress", "difficulty": "abyss"}
 # Where the game writes: buttons, tabs, the difficulty, titles
 TEXTS = ((406, 110, 540, 128), (506, 110, 620, 128), (646, 110, 780, 128), (476, 160, 616, 180), (646, 160, 788, 180),
          (110, 88, 240, 106), (268, 88, 398, 106), (426, 88, 556, 106), (672, 124, 900, 148), (110, 545, 370, 568),
          (565, 606, 720, 630), (400, 437, 612, 452), (560, 480, 740, 512), (590, 66, 655, 80))
-SHOWN = {"arsenal-horror": "arsenal", "siege-golem": "siege", "twin-devils": "twin"}
+SHOWN = {"arsenal-horror": "arsenal", "siege-golem": "siege", "owl-empress": "owl"}
 
 
 def screen(name):
@@ -60,12 +62,10 @@ class Game:
     def picture(self):
         if self.page != "bosses":
             return SCREENS[self.page]
-        if (self.boss, self.level, self.auto) == ("twin-devils", "abyss", False):
-            return SCREENS["twin-abyss-manual"]
         if self.listed:
             assert (self.boss, self.level) == ("siege-golem", "normal"), "There is no picture of this"
             return SCREENS["siege-normal-covered"]
-        assert self.auto, "There is no picture of this"
+        assert self.auto or (self.boss, self.level) == ("owl-empress", "abyss"), "There is no picture of this"
         return SCREENS[f"{SHOWN[self.boss]}-{self.level}"]
 
     def click(self, x, y):
@@ -154,6 +154,41 @@ class Client(server.Worker):
 
 
 class ScreenTests(unittest.TestCase):
+    def test_owl_empress_with_new_badge(self):
+        menu = screen("owl-abyss")
+        self.assertEqual((menu.page, menu.tab, menu.boss, menu.difficulty), ("bosses", 2, "owl-empress", "abyss"))
+        self.assertTrue(menu.drawn and menu.auto and menu.ready)
+        free = raids.Seen(free=True)
+        self.assertEqual(raids.step(screen("siege-abyss"), OWL, False, free), ("click", (491, 98)))
+        self.assertEqual(raids.step(menu, OWL, False, free), ("start", raids.START))
+        self.assertEqual(raids.step(menu, ABYSS, False, free), ("click", (333, 98)))
+        self.assertEqual(raids.step(menu, dict(OWL, difficulty="normal"), False, free), ("click", raids.EASIER))
+
+    def test_new_badge_on_an_unselected_tab(self):
+        owl = pixels.decode(SCREENS["owl-abyss"])
+        for name, tab in (("arsenal-normal", 0), ("siege-normal", 1)):
+            picture = pixels.decode(SCREENS[name])
+            for y in range(68, 87):
+                picture.rows[y] = picture.rows[y][:530 * 4] + owl.rows[y][530 * 4:575 * 4] + picture.rows[y][575 * 4:]
+            menu = raidscreen.read(picture)
+            self.assertEqual((menu.tab, menu.boss), (tab, raidscreen.BOSSES[tab]))
+            self.assertEqual(raids.step(menu, OWL, False, raids.Seen(free=True)), ("click", (491, 98)))
+
+    def test_third_tab_needs_a_matching_portrait(self):
+        menu = screen("twin-abyss")
+        self.assertEqual((menu.page, menu.tab, menu.drawn, menu.boss), ("bosses", 2, True, ""))
+        seen = raids.Seen(free=True, blanks=raids.UNDRAWN, tabs=(0, 1, 2))
+        for drawn in (True, False):
+            self.assertEqual(raids.step(replace(menu, drawn=drawn), OWL, False, seen), ("fail", "boss"))
+
+    def test_dashboard_offers_the_supported_bosses_in_tab_order(self):
+        html = (ROOT / "dashboard/index.html").read_text(encoding="utf-8")
+        picker = html.split('id="raid-boss">', 1)[1].split("</select>", 1)[0]
+        options = dict(re.findall(r'<option value="([^"]+)">([^<]+)</option>', picker))
+        self.assertEqual(tuple(options), tuple(SHOWN))
+        self.assertEqual(tuple(options), raidscreen.BOSSES)
+        self.assertEqual(options["owl-empress"], "Owl Empress")
+
     def test_every_boss_and_difficulty_is_read(self):
         for boss, short in SHOWN.items():
             for level in Game.LEVELS:
@@ -217,7 +252,7 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual(seen.close is None, usual.close is None, name)
 
     def test_the_button_for_robux_is_known_and_never_clicked(self):
-        self.assertEqual([name for name in SCREENS if screen(name).revive], ["fallen", "fallen-over-menu"])
+        self.assertCountEqual([name for name in SCREENS if screen(name).revive], ["fallen", "fallen-over-menu"])
         for name in ("fallen", "fallen-over-menu"):
             for leave in (False, True):
                 for seen in (raids.Seen(), raids.Seen(blanks=9, free=True)):
@@ -242,7 +277,7 @@ class ScreenTests(unittest.TestCase):
         free = raids.Seen(free=True)
         tab = lambda at: ("click", (raidscreen.TABS[at], raidscreen.TAB_Y))
         self.assertEqual(raids.step(menu, NORMAL, False, free), tab(0))
-        moved = replace(menu, tab=0, boss="twin-devils")
+        moved = replace(menu, tab=0, boss="owl-empress")
         self.assertEqual(raids.step(moved, NORMAL, False, replace(free, tabs=(1,))), tab(2))
         new = replace(menu, tab=2, boss="")
         self.assertEqual(raids.step(new, NORMAL, False, replace(free, tabs=(1, 0))), ("fail", "boss"))
@@ -288,8 +323,7 @@ class RaidTests(unittest.TestCase):
 
     def test_from_infinite_into_the_chosen_raid(self):
         for page in ("infinite", "welcome"):
-            for choice in (ABYSS, NORMAL, {"boss": "twin-devils", "difficulty": "abyss"},
-                           {"boss": "siege-golem", "difficulty": "nightmare"}):
+            for choice in (ABYSS, NORMAL, OWL, {"boss": "siege-golem", "difficulty": "nightmare"}):
                 with self.subTest(page=page, **choice):
                     self.make(page, choice, boss="siege-golem", level="abyss")
                     self.wait(90)
@@ -322,9 +356,21 @@ class RaidTests(unittest.TestCase):
         self.assertEqual((self.game.page, self.game.clicks), ("fallen", [raids.PLAY]))
 
     def test_auto_raid_is_switched_on(self):
-        self.make(choice={"boss": "twin-devils", "difficulty": "abyss"}, boss="twin-devils", auto=False)
-        self.wait(90)
-        self.assertEqual(self.game.raid, ("twin-devils", "abyss", True))
+        self.make(choice=OWL, boss="owl-empress", auto=False)
+        # The new capture has Auto Raid on. Use the off button from the previous menu until clicked.
+        manual = pixels.decode(SCREENS["twin-abyss-manual"])
+        decode = pixels.decode
+
+        def picture(data):
+            frame = decode(data)
+            if data == SCREENS["owl-abyss"] and not self.game.auto:
+                frame.rows[598:640] = manual.rows[598:640]
+            return frame
+
+        with patch.object(pixels, "decode", picture):
+            self.wait(90)
+        self.assertIn(raids.AUTO, self.game.clicks)
+        self.assertEqual(self.game.raid, ("owl-empress", "abyss", True))
 
     def test_an_open_player_list_is_closed_first(self):
         self.make("bosses", ABYSS, level="normal")
@@ -505,11 +551,23 @@ class RaidTests(unittest.TestCase):
         choices = raids.Choices(self.path)
         choices.set("Tester", ABYSS)
         self.assertEqual(raids.Choices(self.path).get("TESTER"), ABYSS)
+        choices.set("Tester", OWL)
+        self.assertEqual(raids.Choices(self.path).get("tester"), OWL)
         choices.set("tester", None)
         self.assertEqual(json.loads(self.path.read_text()), {})
         for text in ("{", "[]", '{"a": 1, "b": {"boss": [], "difficulty": "abyss"}}'):
             self.path.write_text(text)
             self.assertEqual(raids.Choices(self.path).all, {})
+
+    def test_retired_choice_is_inactive_and_preserved_when_another_account_saves(self):
+        retired = {"boss": "twin-devils", "difficulty": "abyss"}
+        self.path.parent.mkdir()
+        self.path.write_text(json.dumps({"old": retired}))
+        choices = raids.Choices(self.path)
+        self.assertIsNone(choices.get("Old"))
+        self.assertFalse(raids.valid(retired))
+        choices.set("Tester", OWL)
+        self.assertEqual(json.loads(self.path.read_text()), {"old": retired, "tester": OWL})
 
     def test_requests(self):
         with patch.object(raids, "STORE", self.path):
@@ -520,6 +578,8 @@ class RaidTests(unittest.TestCase):
         self.assertEqual(fleet.handle({"op": "raid", "id": A, **ABYSS}), {"ok": True})
         shown = fleet.described(self.client, {"id": A})["raid"]
         self.assertEqual({key: shown[key] for key in (*ABYSS, "phase")}, dict(ABYSS, phase="waiting"))
+        self.assertEqual(fleet.handle({"op": "raid", "id": A, **OWL}), {"ok": True})
+        self.assertEqual(fleet.described(self.client, {"id": A})["raid"]["boss"], "owl-empress")
         for bad in ({"boss": "x", "difficulty": "abyss"}, {"boss": [], "difficulty": "abyss"}, {"boss": "siege-golem"},
                     dict(ABYSS, extra=1)):
             with self.assertRaises((ValueError, TypeError)):

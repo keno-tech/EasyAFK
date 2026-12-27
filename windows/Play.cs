@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
+using static Ui;
 
 /// <summary>
 /// One game's page on roblox.com, signed in as a saved account. Its Play button starts Roblox's own app,
@@ -36,7 +37,7 @@ internal sealed class PlayForm : Form
         this.account = account;
         this.page = page;
         this.start = start;
-        Text = Title("opening Roblox");
+        Text = Title(T("opening Roblox", "กำลังเปิด Roblox"));
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -44,8 +45,10 @@ internal sealed class PlayForm : Form
         ShowInTaskbar = MinimizeBox = false;
         Controls.Add(view);
         Controls.Add(new Label {
-            Text = "Press Play, then complete the check in the Roblox app. " + account.Username + " joins in EasyAFK by itself.",
-            Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(10, 0, 10, 0), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
+            Text = T("Press Play, then complete the check in the Roblox app. " + account.Username + " joins in EasyAFK by itself.",
+                "กด Play แล้วทำขั้นตอนตรวจสอบในแอป Roblox ให้เสร็จ จากนั้น " + account.Username + " จะเข้าเกมใน EasyAFK โดยอัตโนมัติ"),
+            Font = new Font("Leelawadee UI", 10), Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 0, 10, 0),
+            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
         });
         Shown += async (s, e) => {
             // The browser is in front when the dashboard asks for this window.
@@ -62,17 +65,18 @@ internal sealed class PlayForm : Form
     public static void RequireRoblox()
     {
         using (var app = Registry.ClassesRoot.OpenSubKey(Link.TrimEnd(':') + @"\shell\open\command"))
-            if (app == null) throw new InvalidOperationException("Install the Roblox app from roblox.com first.");
+            if (app == null) throw new InvalidOperationException(T("Install the Roblox app from roblox.com first.", "โปรดติดตั้งแอป Roblox จาก roblox.com ก่อน"));
     }
 
     /// <summary>Start the installed Roblox app.</summary>
     public static void StartRoblox(string link)
     {
         try { using (Process.Start(new ProcessStartInfo(link) { UseShellExecute = true })) { } }
-        catch (Win32Exception e) { throw new InvalidOperationException("Could not open the Roblox app. Install it again from roblox.com.", e); }
+        catch (Win32Exception e) { throw new InvalidOperationException(T("Could not open the Roblox app. Install it again from roblox.com.",
+            "เปิดแอป Roblox ไม่ได้ โปรดติดตั้งอีกครั้งจาก roblox.com"), e); }
     }
 
-    string Title(string where) => "Security check for " + account.Username + " · " + where;
+    string Title(string where) => T("Security check for ", "ตรวจสอบความปลอดภัยของ ") + account.Username + " · " + where;
 
     // This window is signed in, so it stays on Roblox.
     bool IsRoblox(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == page.Scheme
@@ -126,7 +130,8 @@ internal sealed class PlayForm : Form
     {
         if (closing || IsDisposed) return; // Closing the window interrupts whatever was running.
         Error = e is WebView2RuntimeNotFoundException
-            ? new InvalidOperationException("Install Microsoft Edge WebView2 Runtime to open Roblox here.", e) : e;
+            ? new InvalidOperationException(T("Install Microsoft Edge WebView2 Runtime to open Roblox here.",
+                "ติดตั้ง Microsoft Edge WebView2 Runtime เพื่อเปิด Roblox ที่นี่"), e) : e;
         DialogResult = DialogResult.Abort;
     }
 }

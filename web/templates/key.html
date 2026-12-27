@@ -1,0 +1,26 @@
+{% extends 'shell.html' %}
+{% block title %}{% if th %}คีย์สำหรับเปิดใช้งาน{% else %}Activation key{% endif %} · EasyAFK Pro{% endblock %}
+{% block content %}
+<section class="container focus-area">
+  <a class="back" href="/account/">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    {% if th %}กลับไปที่บัญชี{% else %}Back to account{% endif %}
+  </a>
+  <div class="panel key-card stack">
+    <svg class="icon emblem" aria-hidden="true" viewBox="0 0 32 32"><circle cx="10" cy="22" r="7.5"/><circle cx="8.5" cy="23.5" r="1.5"/><path d="M15.5 16.5 29 3m-4 4 4 4m-8 0 3 3"/></svg>
+    <h1>{% if th %}คีย์สำหรับเปิดใช้งาน{% else %}Your activation key{% endif %}</h1>
+    <p class="muted">{% if th %}คัดลอกคีย์นี้ไปวางในช่อง <strong>คีย์เปิดใช้งาน</strong> ในแดชบอร์ด EasyAFK บนเครื่อง Windows ของคุณ แล้วเลือก <strong>เปิดใช้งาน Pro</strong>{% else %}Paste this key into the <strong>License key</strong> field in the EasyAFK dashboard on your Windows PC. Then choose <strong>Activate Pro</strong>.{% endif %}</p>
+    <code id="key" dir="ltr" tabindex="0">{{ key }}</code>
+    <button class="button primary" type="button" id="copy" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
+      <span>{% if th %}คัดลอกคีย์{% else %}Copy key{% endif %}</span>
+    </button>
+    <p id="copy-status" class="hint" role="status"></p>
+    <p class="hint">{% if th %}ใช้คีย์เดียวกันได้สูงสุด {{ device_limit }} เครื่อง เก็บคีย์ไว้เป็นความลับ ห้ามส่งให้ทีมงานหรือกรอกในหน้าเข้าสู่ระบบ Roblox{% else %}Use the same key on up to {{ device_limit }} PC{{ device_limit|pluralize }}. Keep it private. Never share it with support or enter it on a Roblox sign-in page.{% endif %}</p>
+  </div>
+  <div class="row hint">
+    <a href="/download/">{% if th %}ดาวน์โหลดสำหรับ Windows{% else %}Get the Windows app{% endif %}</a>
+    <a href="/help/#troubleshooting">{% if th %}แก้ปัญหาการเปิดใช้งาน{% else %}Activation help{% endif %}</a>
+  </div>
+</section>
+{% endblock %}

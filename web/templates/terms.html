@@ -1,0 +1,31 @@
+{% extends "shell.html" %}
+{% block title %}{% if th %}ข้อกำหนด{% else %}Terms{% endif %} · EasyAFK Pro{% endblock %}
+{% block content %}
+<article class="container workspace reading">
+  <p class="eyebrow">EasyAFK Pro</p>
+  {% if th %}
+    <h1>ข้อกำหนดการใช้บริการ</h1>
+    <p>ระหว่างทดลองใช้หรือเป็นสมาชิก คุณสามารถดาวน์โหลดตัวติดตั้ง EasyAFK สำหรับ Windows และใช้คีย์เปิดใช้งานแดชบอร์ด Pro ได้สูงสุด {{ device_limit }} เครื่องต่อบัญชี เก็บคีย์ไว้เป็นความลับ โปรแกรมต้องเชื่อมต่ออินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์เมื่อเปิดและระหว่างใช้งาน</p>
+    <h2 id="roblox">ข้อจำกัดของ Roblox</h2>
+    <p>EasyAFK เป็นโปรแกรมอิสระที่ Roblox ไม่ได้รับรอง ใช้เฉพาะกับเครื่อง บัญชี และการทดสอบที่คุณได้รับอนุญาต การสมัคร Pro ไม่ได้ให้สิทธิ์ยกเว้นกฎของ Roblox</p>
+    <p><a href="https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account">กฎของ Roblox สำหรับโปรแกรมภายนอก</a> ห้ามเปิดหลายไคลเอนต์พร้อมกันบนอุปกรณ์เดียวและห้ามใช้โปรแกรมเล่นเกมแทน แม้โปรแกรมจะมีฟังก์ชันดังกล่าว Roblox อาจปิดกั้นโปรแกรม จำกัดหรือระงับบัญชีของคุณ เราไม่รับประกันว่าเกมจะทำงานได้ หาก Roblox ปฏิเสธการเชื่อมต่อ ให้หยุดใช้งาน</p>
+    <h2>ค่าใช้บริการและการยกเลิก</h2>
+    <p>บัญชีใหม่ทดลองฟรี {{ trial_days }} วันได้หนึ่งครั้ง ต้องใช้บัตร ยกเลิกก่อนหมดช่วงทดลองหากไม่ต้องการเสียค่าบริการครั้งแรก เมื่อสิ้นสุดการทดลอง ระบบจะเรียกเก็บเงินตามราคาที่คุณยืนยันใน Stripe ทุกเดือนจนกว่าจะยกเลิก ราคาสำหรับสมาชิกใหม่คือ {{ price_usd }} ดอลลาร์สหรัฐต่อเดือน</p>
+    <p>ไปที่<a href="/account/">บัญชี</a> เลือก <strong>จัดการการชำระเงิน</strong> แล้วยกเลิกใน Stripe ก่อนวันต่ออายุ การถอนการติดตั้งหรือนำเครื่องออกจะไม่ยกเลิกสมาชิก หากชำระเงินไม่สำเร็จ สิทธิ์ Pro อาจถูกระงับ หากมีคำถามเกี่ยวกับการเรียกเก็บเงินหรือต้องการขอคืนเงิน โปรดติดต่อเรา</p>
+    <h2>ซอฟต์แวร์และซอร์สโค้ด</h2>
+    <p>คุณสามารถดาวน์โหลดซอร์สโค้ดของโปรแกรมรุ่นเดียวกับตัวติดตั้งได้จาก<a href="/download/">หน้าดาวน์โหลด</a>โดยไม่มีค่าใช้จ่ายเพิ่มเติม ข้อกำหนดของบริการออนไลน์นี้ไม่จำกัดสิทธิ์ในการใช้งาน คัดลอก แก้ไข หรือแจกจ่ายซอฟต์แวร์ที่อยู่ภายใต้<a href="https://spdx.org/licenses/GPL-3.0-or-later.html">สัญญาอนุญาต GNU GPL เวอร์ชัน 3 หรือใหม่กว่า</a> ตามเงื่อนไขของสัญญานั้น</p>
+  {% else %}
+    <h1>Service terms</h1>
+    <p>An active trial or subscription gives you the EasyAFK Windows installer and a key to activate the Pro dashboard on up to {{ device_limit }} PC{{ device_limit|pluralize }} per account. Keep your key private. The launcher needs an internet connection to verify your subscription at startup and during use.</p>
+    <h2 id="roblox">Roblox restrictions</h2>
+    <p>EasyAFK is unofficial and has no Roblox endorsement. Use it only on PCs and accounts you are authorized to use, and only for authorized testing. A Pro subscription grants no exemption from Roblox rules.</p>
+    <p><a href="https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account">Roblox’s third-party program rules</a> prohibit running multiple clients simultaneously on one device and automating gameplay, even when those features are available in the software. Roblox may block the program or restrict or suspend your account. We cannot guarantee compatibility with any game. Stop if Roblox declines the session.</p>
+    <h2>Billing and cancellation</h2>
+    <p>New accounts get one {{ trial_days }}-day trial. A card is required. Cancel before the trial ends to avoid the first charge. After the trial, Stripe charges the price you confirmed at checkout each month until you cancel. New plans cost {{ price_usd }} USD per month.</p>
+    <p>Open <a href="/account/">your account</a>, select <strong>Manage billing</strong> and cancel through Stripe before renewal. Uninstalling EasyAFK or removing a PC leaves your subscription in place. Pro access may pause if payment fails. Contact us for billing questions or refund requests.</p>
+    <h2>Software and source code</h2>
+    <p>The <a href="/download/">download page</a> includes the installer’s corresponding source at no extra charge. These service terms preserve your rights to run, copy, modify and redistribute covered software under the terms of the <a href="https://spdx.org/licenses/GPL-3.0-or-later.html">GNU GPL version 3 or later</a>.</p>
+  {% endif %}
+  <p><a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+</article>
+{% endblock %}

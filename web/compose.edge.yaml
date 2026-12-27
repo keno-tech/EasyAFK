@@ -1,0 +1,35 @@
+# Optional public edge. Use together with compose.yaml, from web/.
+services:
+  web:
+    ports: !reset []
+    networks: [default, edge]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      SITE_URL: ${SITE_URL:?Set the public HTTPS origin}
+    networks: [edge]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - type: bind
+        source: ./infra/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - caddy_data:/data
+      - caddy_config:/config
+
+networks:
+  edge:
+
+volumes:
+  caddy_data:
+  caddy_config:

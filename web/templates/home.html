@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}EasyAFK Pro — {% if th %}ตัวเปิดเกมสำหรับผู้เล่น Anime Pixel Legends{% else %}Windows launcher for Anime Pixel Legends{% endif %}{% endblock %}
+{% block head %}
+  <link rel="canonical" href="{{ origin }}/{{ lang }}/">
+  <link rel="alternate" hreflang="en" href="{{ origin }}/en/">
+  <link rel="alternate" hreflang="th" href="{{ origin }}/th/">
+  <link rel="alternate" hreflang="x-default" href="{{ origin }}/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="EasyAFK Pro">
+  <meta property="og:locale" content="{% if th %}th_TH{% else %}en_US{% endif %}">
+  <meta property="og:url" content="{{ origin }}/{{ lang }}/">
+  <meta property="og:title" content="{% if th %}EasyAFK Pro สำหรับ Anime Pixel Legends{% else %}EasyAFK Pro for Anime Pixel Legends{% endif %}">
+  <meta property="og:description" content="{% if th %}จัดการโปรไฟล์ เช็กสถานะ Raid และใช้โหมดประหยัด 1 FPS บน Windows ทดลองฟรี {{ trial_days }} วัน จากนั้น {{ price_usd }} ดอลลาร์สหรัฐต่อเดือน{% else %}Organize saved profiles, check raid status and try 1 FPS Saver on Windows. {{ trial_days }} days free, then {{ price_usd }} USD per month.{% endif %}">
+  <meta property="og:image" content="{{ origin }}{% static 'site/dusk.png' %}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="description" content="{% if th %}ดูสถานะ Raid boss และ Infinite สลับมุมมองโฟกัสและโหมดประหยัดสำหรับ Anime Pixel Legends บน Windows{% else %}A Windows dashboard for Anime Pixel Legends. Save profiles, see Raid boss and Infinite tags and switch from Focus view to 1 FPS Saver mode.{% endif %}">
+  <link rel="preload" as="image" href="{% static 'site/dusk.png' %}" fetchpriority="high">
+  <link rel="stylesheet" href="{% static 'site/home.css' %}">
+{% endblock %}
+{% block content %}
+<section class="hero" aria-labelledby="intro">
+  <img class="vista" src="{% static 'site/dusk.png' %}" fetchpriority="high" alt="">
+  <div class="container">
+    <div class="platform"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z"/></svg> {% if th %}ตัวเปิดเกมสำหรับ Windows{% else %}Windows launcher{% endif %}</div>
+    <h1 id="intro">{% if th %}EasyAFK สำหรับ{% else %}EasyAFK for{% endif %}<br><span lang="en">Anime Pixel Legends</span></h1>
+    <p class="lead">{% if th %}จัดการ <strong>5 หรือ 50 บัญชีที่บันทึกไว้</strong> ในราคาเดียว <strong>{{ price_usd }} ต่อเดือน</strong> เช็กสถานะ Raid และเปิดโหมดประหยัด 1 FPS ได้ในหน้าเดียว{% else %}Manage <strong>5 or 50 saved accounts</strong> for <strong>{{ price_usd }} a month.</strong> Check raid status and switch to 1 FPS Saver from one dashboard.{% endif %}</p>
+    <div class="hero-actions">
+      <a class="button primary" href="{% if user.is_authenticated %}/account/{% else %}/login/{% endif %}">{% if user.is_authenticated %}{% if th %}ไปที่บัญชีของฉัน{% else %}My account{% endif %}{% elif checkout_paused %}{% if th %}สมาชิกเข้าสู่ระบบ{% else %}Subscriber sign-in{% endif %}{% elif th %}ทดลองใช้ฟรี {{ trial_days }} วัน{% else %}Start {{ trial_days }}-day free trial{% endif %} <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="button watch" href="#demo" data-watch><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 4.7a1.2 1.2 0 0 1 1.8-1l12 7.3a1.2 1.2 0 0 1 0 2l-12 7.3A1.2 1.2 0 0 1 6 19.2Z"/></svg> {% if th %}ดูตัวอย่าง{% else %}Watch demos{% endif %}</a>
+    </div>
+    <p class="fine">{% if checkout_paused %}{% if th %}ปิดรับสมาชิกใหม่ชั่วคราว{% else %}New subscriptions are temporarily paused.{% endif %}{% elif th %}เฉลี่ยวันละ {{ daily_cents }} เซนต์สหรัฐ · ต้องใช้บัตร · ยกเลิกได้ทุกเมื่อ{% else %}About {{ daily_cents }}¢ a day · Card required · Cancel anytime{% endif %}</p>
+  </div>
+</section>
+
+<section id="features" class="container selector" aria-labelledby="choose">
+  <div class="section-top">
+    <div>
+      <p class="kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 5 1 13 13-4 4L3 7zM15 21l6-6m-3 3 4 4m0-20-5 1-3 3m8-4-1 5-3 3M6 14l-2 2 4 4 2-2m-1 3-6-6m3 3-4 4"/></svg> {% if th %}ตัวอย่างการตั้งค่า Raid{% else %}Raid settings preview{% endif %}</p>
+      <h2 id="choose">{% if th %}เลือกบอสของคุณ{% else %}Pick your raid boss{% endif %}</h2>
+    </div>
+    <fieldset class="levels">
+      <legend class="sr-only">{% if th %}ระดับความยาก{% else %}Difficulty{% endif %}</legend>
+      <label><input type="radio" name="level" value="Normal" checked>Normal</label>
+      <label><input type="radio" name="level" value="Nightmare">Nightmare</label>
+      <label><input type="radio" name="level" value="Abyss">Abyss</label>
+    </fieldset>
+  </div>
+  <fieldset class="bosses">
+    <legend class="sr-only">{% if th %}ตัวเลือกบอส{% else %}Raid boss{% endif %}</legend>
+    <label>
+      <input type="radio" name="boss" value="Arsenal Horror">
+      <span class="art"><img src="{% static 'apl/arsenal-normal.png' %}" alt="" width="1280" height="720" loading="lazy"></span>
+      <span class="boss-name">Arsenal Horror</span>
+      <span class="check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>
+    </label>
+    <label>
+      <input type="radio" name="boss" value="Siege Golem" checked>
+      <span class="art"><img src="{% static 'apl/siege-normal.png' %}" alt="" width="1280" height="720" loading="lazy"></span>
+      <span class="boss-name">Siege Golem</span>
+      <span class="check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>
+    </label>
+    <label>
+      <input type="radio" name="boss" value="Owl Empress">
+      <span class="art"><img src="{% static 'apl/owl-abyss.png' %}" alt="" width="1280" height="720" loading="lazy"></span>
+      <span class="boss-name">Owl Empress</span>
+      <span class="check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>
+    </label>
+  </fieldset>
+  <div class="selection">
+    <p>{% if th %}ลองเลือกบอสและระดับความยากได้ที่นี่ ในแอป EasyAFK จะจำค่าของแต่ละโปรไฟล์ไว้ในเครื่อง{% else %}Try a boss and difficulty here. In EasyAFK, each profile keeps its own raid settings on your PC.{% endif %}</p>
+    <output aria-live="polite"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span id="pick">Siege Golem · Normal</span></output>
+  </div>
+</section>
+
+<section class="tour" id="demo" aria-labelledby="preview-title">
+  <div class="container">
+    <div class="tour-copy">
+      <p class="kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg> {% if th %}วิดีโอสาธิต 3 ตอน{% else %}3 dashboard demos{% endif %}</p>
+      <h2 id="preview-title">{% if th %}ดูวิธีใช้ EasyAFK{% else %}See EasyAFK in action{% endif %}</h2>
+    </div>
+    <nav class="clips" aria-label="{% if th %}เลือกวิดีโอสาธิต{% else %}Choose a dashboard demo{% endif %}">
+      <a class="clip" aria-current="true" href="{% static 'tour/dashboard.webm' %}" data-poster="{% static 'tour/poster.png' %}" data-clip="dashboard">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="3.5"/></svg>
+        <strong>{% if th %}ดูด่านและเปิดโหมดประหยัด{% else %}Raid tags &amp; 1 FPS Saver{% endif %}</strong>
+        <time datetime="PT19S">0:19</time>
+        <span>{% if th %}เช็กป้าย Raid และ Infinite ขยายภาพในโหมดโฟกัส แล้วลดการแสดงผลเหลือ 1 FPS{% else %}Spot Raid and Infinite tags, open Focus view, then switch to Saver when you step away.{% endif %}</span>
+      </a>
+      <a class="clip" href="{% static 'tour/profiles.webm' %}" data-poster="{% static 'tour/profiles.png' %}" data-clip="profiles">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14a6 6 0 0 1 4 6"/></svg>
+        <strong>{% if th %}จัดการ 50 บัญชีที่บันทึกไว้{% else %}Manage 50 saved accounts{% endif %}</strong>
+        <time datetime="PT21S">0:21</time>
+        <span>{% if th %}ค้นหา 10 บัญชีจากทั้งหมด 50 บัญชี แล้วกำหนด Anime Pixel Legends ให้ทั้งกลุ่มในครั้งเดียว{% else %}Find 10 of 50 saved profiles and assign Anime Pixel Legends to the whole group in one go.{% endif %}</span>
+      </a>
+      <a class="clip" href="{% static 'tour/backup.webm' %}" data-poster="{% static 'tour/backup.png' %}" data-clip="backup">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 0 1-1-9.9 7 7 0 0 1 13.4 1.6A4.2 4.2 0 0 1 18 18M12 21V11m-4 4 4-4 4 4"/></svg>
+        <strong>{% if th %}สลับภาษาและกู้คืนการตั้งค่า{% else %}Switch languages &amp; restore{% endif %}</strong>
+        <time datetime="PT19S">0:19</time>
+        <span>{% if th %}เปลี่ยนเป็นภาษาไทย บันทึกการตั้งค่าหน้าจอ และลองกู้คืน บัญชีเกมยังอยู่ในพีซีของคุณ{% else %}Switch to Thai, save your display settings and restore them. Game logins stay on your PC.{% endif %}</span>
+      </a>
+    </nav>
+    <figure>
+      <div class="player">
+        <video controls preload="none" playsinline muted width="1296" height="864" aria-label="{% if th %}ดูด่านและเปิดโหมดประหยัด{% else %}Raid tags and 1 FPS Saver{% endif %}" aria-describedby="video-note" poster="{% static 'tour/poster.png' %}" src="{% static 'tour/dashboard.webm' %}"></video>
+        <button type="button" class="play" hidden aria-label="{% if th %}เล่นวิดีโอ{% else %}Play dashboard tour{% endif %}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 4.7a1.2 1.2 0 0 1 1.8-1l12 7.3a1.2 1.2 0 0 1 0 2l-12 7.3A1.2 1.2 0 0 1 6 19.2Z"/></svg></button>
+      </div>
+      <figcaption id="video-note">{% if th %}บันทึกจากแดชบอร์ดจริงด้วยบัญชีจำลองและภาพนิ่งจากเกม จำนวนบัญชีที่บันทึกไว้ไม่ใช่จำนวนเกมที่เปิดพร้อมกัน{% else %}Recorded in EasyAFK with demo accounts and saved game frames. Profile counts refer to saved accounts only.{% endif %}</figcaption>
+    </figure>
+  </div>
+</section>
+
+<dialog id="tour-dialog" aria-labelledby="movie-title">
+  <div class="movie-bar"><strong id="movie-title">{% if th %}วิดีโอสาธิต EasyAFK{% else %}EasyAFK demos{% endif %}</strong>
+    <button type="button" class="close-tour" aria-label="{% if th %}ปิด{% else %}Close{% endif %}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</dialog>
+<section class="container start" id="setup" aria-labelledby="setup-title">
+  <div>
+    <h2 id="setup-title">{% if th %}เริ่มใช้งานบน Windows{% else %}Set up on Windows{% endif %}</h2>
+    <a href="/download/#requirements">{% if th %}ตรวจสอบสเปกพีซี{% else %}Check PC requirements{% endif %} <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  </div>
+  <ol>
+    <li>{% if th %}<h3>ยืนยันอีเมล</h3><p>เริ่มทดลองใช้ผ่าน Stripe เมื่อยืนยันแล้ว คีย์จะปรากฏในบัญชีของคุณ</p>{% else %}<h3>Get your key</h3><p>Verify your email and start your trial through Stripe. Your key appears in your account once confirmed.</p>{% endif %}</li>
+    <li>{% if th %}<h3>ติดตั้ง EasyAFK Pro</h3><p>ดาวน์โหลดตัวติดตั้ง Windows จากหน้าบัญชี เตรียมพื้นที่ว่าง 20 GiB สำหรับ WSL 2 และไฟล์เกม</p>{% else %}<h3>Install EasyAFK Pro</h3><p>Download the Windows installer from your account. Allow 20 GiB of free space for WSL 2 and the game files.</p>{% endif %}</li>
+    <li>{% if th %}<h3>เปิดใช้งาน</h3><p>วางคีย์ในแดชบอร์ดที่เปิดบนพีซี เพื่อเปิดใช้งาน Pro แล้วเพิ่มโปรไฟล์แรก</p>{% else %}<h3>Activate your PC</h3><p>Paste the key into the local dashboard. Once Pro is active, add your first profile.</p>{% endif %}</li>
+  </ol>
+</section>
+
+<section class="container offer" id="pricing" aria-labelledby="pricing-title">
+  <div class="plan">
+    <div>
+      <p class="kicker">{% if th %}ราคาเดียวทุกบัญชี{% else %}One price for every profile{% endif %}</p>
+      <h2 id="pricing-title">EasyAFK Pro</h2>
+      <ul>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg> {% if th %}ใช้บน Windows ได้สูงสุด {{ device_limit }} เครื่อง{% else %}Windows launcher for up to {{ device_limit }} PC{{ device_limit|pluralize }}{% endif %}</li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg> {% if th %}บันทึกโปรไฟล์ได้โดยไม่เสียค่าบริการเพิ่มต่อบัญชี{% else %}Save profiles without per-account fees{% endif %}</li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg> {% if th %}สำรองการตั้งค่าหน้าจอและรับแจ้งเตือนเวอร์ชันใหม่{% else %}Display preference backups and update notices{% endif %}</li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg> {% if th %}ศูนย์ช่วยเหลือภาษาไทยและอังกฤษ{% else %}English and Thai help center{% endif %}</li>
+      </ul>
+      <a class="profiles-link" data-show-profiles href="{% static 'tour/profiles.webm' %}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M10 7.5v9l7-4.5z"/></svg>{% if th %}ดูตัวอย่างการจัดการ 50 บัญชี{% else %}Watch the 50-account demo{% endif %}</a>
+    </div>
+    <div class="prices">
+      <div class="amount"><strong>{{ price_usd }}</strong> {% if th %}USD / เดือน{% else %}USD / month{% endif %}</div>
+      <div class="breakdown" data-cents="{{ monthly_cents }}" hidden>
+        <fieldset class="examples">
+          <legend>{% if th %}ลองเลือกจำนวนบัญชีที่บันทึกไว้{% else %}How many accounts do you save?{% endif %}</legend>
+          {% for count in profile_examples %}
+          <label><input type="radio" name="quantity" value="{{ count }}" {% if forloop.last %}checked{% endif %}>{{ count }}</label>
+          {% endfor %}
+        </fieldset>
+        <p aria-live="polite">{% if th %}เฉลี่ย <strong id="per-profile"></strong> ต่อบัญชีที่บันทึกไว้ต่อเดือน{% else %}About <strong id="per-profile"></strong> per saved account each month{% endif %}</p>
+        <small>{% if th %}ค่าบริการรวม {{ price_usd }} ทุกเดือน ไม่คิดเพิ่มตามจำนวนบัญชี{% else %}Your total stays {{ price_usd }} a month at every count.{% endif %}</small>
+      </div>
+      <p>{% if checkout_paused %}{% if th %}ปิดรับสมาชิกใหม่ชั่วคราว สมาชิกเดิมยังจัดการแผนได้ตามปกติ{% else %}New subscriptions are temporarily paused. Existing subscribers can still manage their plans.{% endif %}{% elif th %}บัญชีใหม่ทดลองฟรี {{ trial_days }} วัน ต้องใช้บัตร เมื่อหมดช่วงทดลอง ระบบจะเรียกเก็บเงินเป็นดอลลาร์สหรัฐทุกเดือนจนกว่าจะยกเลิก{% else %}New subscribers get {{ trial_days }} days free with a card. Billing renews monthly in USD after the trial until you cancel.{% endif %}</p>
+      <a class="button primary" href="{% if user.is_authenticated %}/account/{% else %}/login/{% endif %}">{% if user.is_authenticated %}{% if th %}ไปที่บัญชีของฉัน{% else %}My account{% endif %}{% elif checkout_paused %}{% if th %}สมาชิกเข้าสู่ระบบ{% else %}Subscriber sign-in{% endif %}{% elif th %}ทดลองใช้ฟรี {{ trial_days }} วัน{% else %}Start {{ trial_days }}-day free trial{% endif %} <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </div>
+  </div>
+  <aside class="notice">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 4v6q0 6-9 10-9-4-9-10V6zM12 7v5m0 4h.01"/></svg>
+    {% if th %}
+    <p><strong>ก่อนสมัคร</strong> EasyAFK เป็นโปรแกรมอิสระที่ Roblox และผู้สร้างเกมไม่ได้รับรอง <a href="/terms/#roblox">กฎของ Roblox</a> ห้ามเปิดหลายไคลเอนต์พร้อมกันบนเครื่องเดียวและห้ามเล่นเกมอัตโนมัติ การใช้งานอาจทำให้บัญชีถูกระงับ โปรดใช้เพื่อการทดสอบที่ได้รับอนุญาตเท่านั้น</p>
+    {% else %}
+    <p><strong>Before you subscribe</strong> EasyAFK is independent of Roblox and the game’s creators. <a href="/terms/#roblox">Roblox rules</a> prohibit multiple game clients on one device and automated play. Accounts may be suspended. Use only for authorized testing.</p>
+    {% endif %}
+  </aside>
+</section>
+<section id="faq" class="container faq" aria-labelledby="faq-title">
+  <h2 id="faq-title">{% if th %}คำถามที่พบบ่อย{% else %}Frequently asked questions{% endif %}</h2>
+  <div>
+    <details>
+      {% if th %}
+        <summary>บันทึกได้กี่บัญชี แล้วเปิดเกมพร้อมกันได้กี่บัญชี</summary>
+        <p>แพ็กเกจ Pro ไม่จำกัดจำนวนโปรไฟล์ที่บันทึกไว้ ตัวอย่างแสดงการจัดการ 50 บัญชีโดยไม่เปิดเกม ใช้คีย์เดียวบนพีซีได้สูงสุด {{ device_limit }} เครื่อง <a href="/terms/#roblox">กฎของ Roblox</a> อนุญาตให้เปิดเกมได้ครั้งละหนึ่งไคลเอนต์ต่อเครื่องเท่านั้น</p>
+      {% else %}
+        <summary>How many accounts can I save and run?</summary>
+        <p>Pro has no plan limit on saved profiles. The demo manages 50 saved accounts with zero games running. One key covers up to {{ device_limit }} Windows PC{{ device_limit|pluralize }}. <a href="/terms/#roblox">Roblox rules</a> allow one game client at a time per device.</p>
+      {% endif %}
+    </details>
+    <details>
+      {% if th %}
+        <summary>ต้องใช้คอมพิวเตอร์แบบไหน</summary>
+        <p>ใช้ Windows 11 หรือ Windows 10 รุ่น 22H2 แบบ x64 พร้อม WSL 2, .NET Framework 4.8, Edge WebView2 และพื้นที่ว่างอย่างน้อย 20 GiB ต้องเปิดใช้ระบบจำลองเสมือนและเชื่อมต่ออินเทอร์เน็ต <a href="/download/#requirements">ดูข้อกำหนดการติดตั้ง</a></p>
+      {% else %}
+        <summary>What do I need to run EasyAFK Pro?</summary>
+        <p>Use Windows 11 or Windows 10 22H2 on an x64 PC with WSL 2, .NET Framework 4.8, Edge WebView2, virtualization enabled, internet access and at least 20 GiB of free disk space. <a href="/download/#requirements">See setup requirements</a>.</p>
+      {% endif %}
+    </details>
+    <details>
+      {% if th %}
+        <summary>ส่วนไหนรองรับภาษาไทยบ้าง</summary>
+        <p>เว็บไซต์ ขั้นตอนสมัครสมาชิก หน้าเปิดใช้งาน Pro และเมนูหลักของแดชบอร์ดรองรับภาษาไทยและอังกฤษ ตัวติดตั้ง Windows รองรับทั้งสองภาษา คำสั่งขั้นสูงและบันทึกทางเทคนิคบางส่วนยังเป็นภาษาอังกฤษ</p>
+      {% else %}
+        <summary>Which languages are supported?</summary>
+        <p>The website, checkout, Pro activation and main dashboard controls support English and Thai. The Windows installer supports both languages. Some advanced controls and diagnostic logs are in English.</p>
+      {% endif %}
+    </details>
+    <details>
+      {% if th %}
+        <summary>ฉันต้องส่งข้อมูล Roblox ให้เว็บไซต์หรือไม่</summary>
+        <p>เข้าสู่ระบบ Roblox ผ่านหน้าลงชื่อเข้าใช้ของ Roblox ที่เปิดจากตัวเปิดเกม ข้อมูลเซสชันที่บันทึกไว้จะเข้ารหัสใน Windows อย่าส่งรหัสผ่านหรือคุกกี้ Roblox ให้เว็บไซต์ EasyAFK <a href="/privacy/">อ่านนโยบายความเป็นส่วนตัว</a></p>
+      {% else %}
+        <summary>Does the website need my Roblox login?</summary>
+        <p>Sign in through the Roblox page opened by the launcher. Windows encrypts saved session data on your PC. Never send a Roblox password or cookie to the EasyAFK website. <a href="/privacy/">Read the privacy policy</a>.</p>
+      {% endif %}
+    </details>
+    <details>
+      {% if th %}
+        <summary>เปลี่ยนไปใช้คอมพิวเตอร์เครื่องใหม่ได้ไหม</summary>
+        <p>ได้ นำเครื่องเก่าออกจากหน้าบัญชี EasyAFK แล้วใส่คีย์เดิมในหน้าเปิดใช้งาน Pro บนเครื่องใหม่</p>
+      {% else %}
+        <summary>Can I move my key to another computer?</summary>
+        <p>Yes. Remove the old PC from your EasyAFK account, then enter your key on the Pro activation screen on your new PC.</p>
+      {% endif %}
+    </details>
+    <details>
+      {% if th %}
+        <summary>ยกเลิกก่อนถูกเรียกเก็บเงินได้อย่างไร</summary>
+        <p>เปิดหน้าจัดการการชำระเงินในบัญชี EasyAFK แล้วยกเลิกการสมัครผ่าน Stripe ก่อนหมดช่วงทดลองใช้ {{ trial_days }} วัน</p>
+      {% else %}
+        <summary>How do I cancel before I’m charged?</summary>
+        <p>Open billing from your EasyAFK account and cancel your subscription through Stripe before your {{ trial_days }}-day trial ends.</p>
+      {% endif %}
+    </details>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script defer src="{% static 'site/home.js' %}"></script>{% endblock %}

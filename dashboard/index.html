@@ -7,8 +7,12 @@
   <title>EasyAFK clients</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <script src="locale.js" defer></script>
+  <script src="pro_updates.js" defer></script>
+  <script src="subscription.js" defer></script>
   <script src="app.js" defer></script>
   <script src="split.js" defer></script>
+  <script src="preferences.js" defer></script>
   <script src="modes.js" defer></script>
   <script src="raids.js" defer></script>
 </head>
@@ -45,21 +49,23 @@
 
   <header class="topbar">
     <div class="brand"><svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg><h1>EasyAFK</h1>
+      <button id="pro" type="button" aria-haspopup="dialog" aria-controls="pro-dialog" hidden>Pro</button>
+      <button type="button" class="button" id="language" data-th="English" aria-label="เปลี่ยนเป็นภาษาไทย" data-th-aria-label="Switch to English">ไทย</button>
       <span id="link" class="link" data-tone="wait" role="status">Connecting</span>
     </div>
     <dl class="totals">
-      <div><dt>Clients</dt><dd id="total-clients">–</dd></div>
-      <div><dt>Rendering</dt><dd id="total-rendering">–</dd></div>
-      <div><dt>Memory</dt><dd id="total-memory">–</dd></div>
+      <div><dt data-th="ไคลเอนต์">Clients</dt><dd id="total-clients">–</dd></div>
+      <div><dt data-th="แสดงภาพ">Rendering</dt><dd id="total-rendering">–</dd></div>
+      <div><dt data-th="หน่วยความจำ">Memory</dt><dd id="total-memory">–</dd></div>
     </dl>
     <div class="actions">
-      <div class="segmented" role="group" aria-label="Layout">
-        <button type="button" data-view-button="focus" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>Focus</button>
-        <button type="button" id="open-split" data-view-button="split" aria-pressed="false" disabled hidden><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg>Side by side</button>
-        <button type="button" data-view-button="overview" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>Overview</button>
+      <div class="segmented" role="group" aria-label="Layout" data-th-aria-label="มุมมอง">
+        <button type="button" data-view-button="focus" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg><span data-th="โฟกัส">Focus</span></button>
+        <button type="button" id="open-split" data-view-button="split" aria-pressed="false" disabled hidden><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg><span data-th="แบ่งจอ">Side by side</span></button>
+        <button type="button" data-view-button="overview" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><span data-th="ภาพรวม">Overview</span></button>
       </div>
-      <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 1 FPS for every client"><svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>Save power on all</button>
-      <button type="button" id="accounts" class="button primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add account</button>
+      <button type="button" id="saver-all" class="button" disabled title="Minimal mode at 1 FPS for every client" data-th-title="ตั้งทุกไคลเอนต์เป็นโหมดขั้นต่ำ 1 FPS"><svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg><span data-th="ประหยัดพลังงานทั้งหมด">Save power on all</span></button>
+      <button type="button" id="accounts" class="button primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-th="เพิ่มบัญชี">Add account</span></button>
     </div>
   </header>
 
@@ -85,8 +91,8 @@
               <p id="focus-game" class="muted"></p>
             </div>
             <div class="focus-actions">
-              <label id="sync-switch" class="button switch"><input type="checkbox" role="switch" id="sync"><i aria-hidden="true"></i>Sync controls</label>
-              <button type="button" id="focus-edit" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit account</button>
+              <label id="sync-switch" class="button switch"><input type="checkbox" role="switch" id="sync"><i aria-hidden="true"></i><span data-th="ควบคุมพร้อมกัน">Sync controls</span></label>
+              <button type="button" id="focus-edit" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span data-th="แก้ไขบัญชี">Edit account</span></button>
               <button type="button" id="focus-rejoin" class="button" hidden>Rejoin game</button>
               <button type="button" id="focus-preview" class="button"><svg class="icon" aria-hidden="true"><use id="focus-preview-icon" href="#i-eye"/></svg><span id="focus-preview-label">Show preview</span></button>
               <button type="button" id="control" class="button primary"><svg class="icon" aria-hidden="true"><use href="#i-pointer"/></svg><span id="control-label">Take control</span></button>
@@ -98,7 +104,7 @@
             <div id="game-text" class="game-text" aria-hidden="true" hidden><span></span><i></i><span></span></div>
             <div id="stage-pattern" class="pattern" hidden>
               <svg aria-hidden="true"><use href="#test-pattern"/></svg>
-              <div class="plate"><strong>Demo signal</strong><span id="pattern-name"></span><small>1280 × 720</small></div>
+              <div class="plate"><strong data-th="สัญญาณทดสอบ">Demo signal</strong><span id="pattern-name"></span><small>1280 × 720</small></div>
             </div>
             <div id="stage-empty" class="stage-empty">
               <span id="stage-art" class="art"></span><strong id="stage-empty-title"></strong><span id="stage-empty-text"></span></div>
@@ -110,59 +116,63 @@
             <p id="frame-status" class="muted"></p>
           </div>
           <form id="type-form" class="type-form" autocomplete="off">
-            <input id="type-text" type="text" maxlength="500" placeholder="Type into the text box selected in the game" aria-label="Type into the text box selected in the game" spellcheck="false" disabled>
-            <button type="submit" id="type-send" class="button" disabled>Send</button>
+            <input id="type-text" type="text" maxlength="500" placeholder="Type into the text box selected in the game" data-th-placeholder="พิมพ์ลงในช่องข้อความที่เลือกในเกม" aria-label="Type into the text box selected in the game" data-th-aria-label="พิมพ์ลงในช่องข้อความที่เลือกในเกม" spellcheck="false" disabled>
+            <button type="submit" id="type-send" class="button" disabled data-th="ส่ง">Send</button>
           </form>
           <section id="synced" class="synced" aria-labelledby="synced-title" hidden>
-            <div class="synced-head"><h3 id="synced-title">Following along</h3><p id="synced-hint" class="muted">Untick an account to leave it out. Click a picture to steer from it.</p></div>
+            <div class="synced-head"><h3 id="synced-title" data-th="บัญชีที่ควบคุมพร้อมกัน">Following along</h3><p id="synced-hint" class="muted">Untick an account to leave it out. Click a picture to steer from it.</p></div>
             <ul id="synced-list" class="synced-list"></ul>
           </section>
           <dl class="facts">
-            <div><dt>Place</dt><dd id="fact-place">–</dd></div>
-            <div><dt>Uptime</dt><dd id="fact-uptime">–</dd></div>
+            <div><dt data-th="สถานที่">Place</dt><dd id="fact-place">–</dd></div>
+            <div><dt data-th="เวลาที่เปิด">Uptime</dt><dd id="fact-uptime">–</dd></div>
             <div><dt>RAM</dt><dd id="fact-memory">–</dd></div>
             <div title="Total less inactive file cache"><dt>Working set</dt><dd id="fact-working">–</dd></div>
             <div><dt>Process RSS</dt><dd id="fact-rss">–</dd></div>
-            <div><dt>CPU / core</dt><dd id="fact-cpu">–</dd></div>
+            <div><dt data-th="CPU ต่อคอร์">CPU / core</dt><dd id="fact-cpu">–</dd></div>
           </dl>
         </div>
         <div class="panels">
           <section class="panel">
-            <h3>Mode</h3>
+            <h3 data-th="โหมด">Mode</h3>
             <div class="presets">
-              <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong>Saver</strong><small>No preview · 1 FPS</small></span></button>
-              <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong>Manual</strong><small>Control · 60 FPS</small></span></button>
+              <button type="button" id="preset-saver" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-leaf"/></svg><span><strong data-th="ประหยัด">Saver</strong><small data-th="ปิดภาพ · 1 FPS">No preview · 1 FPS</small></span></button>
+              <button type="button" id="preset-manual" class="preset" aria-pressed="false"><svg class="icon"><use href="#i-pointer"/></svg><span><strong data-th="ควบคุมเอง">Manual</strong><small data-th="ควบคุม · 60 FPS">Control · 60 FPS</small></span></button>
             </div>
           </section>
 
           <section id="raid-panel" class="panel" aria-labelledby="raid-title" hidden>
-            <h3 id="raid-title">Raid boss</h3>
-            <label class="button switch"><input type="checkbox" role="switch" id="raid-on" aria-describedby="raid-status"><i aria-hidden="true"></i>Always be in a raid</label>
+            <h3 id="raid-title" data-th="บอสเรด">Raid boss</h3>
+            <label class="button switch"><input type="checkbox" role="switch" id="raid-on" aria-describedby="raid-status"><i aria-hidden="true"></i><span data-th="เข้าเรดเสมอ">Always be in a raid</span></label>
             <div class="raid-picks">
-              <label for="raid-boss">Boss</label>
-              <select id="raid-boss"><option value="arsenal-horror">Arsenal Horror</option><option value="siege-golem">Siege Golem</option><option value="twin-devils">Twin Devils</option></select>
-              <label for="raid-difficulty">Difficulty</label>
+              <label for="raid-boss" data-th="บอส">Boss</label>
+              <select id="raid-boss">
+                <option value="arsenal-horror">Arsenal Horror</option>
+                <option value="siege-golem">Siege Golem</option>
+                <option value="owl-empress">Owl Empress</option>
+              </select>
+              <label for="raid-difficulty" data-th="ความยาก">Difficulty</label>
               <select id="raid-difficulty"><option value="normal">Normal</option><option value="nightmare">Nightmare</option><option value="abyss">Abyss</option></select>
             </div>
             <p id="raid-status" class="raid-status muted" role="status"></p>
           </section>
 
           <form id="tune-form" class="panel">
-            <h3>Graphics</h3>
+            <h3 data-th="กราฟิก">Graphics</h3>
             <div class="segmented wide" role="radiogroup" aria-label="Graphics mode">
-              <label><input type="radio" name="mode" value="minimal"><span>Minimal</span></label>
-              <label><input type="radio" name="mode" value="cpu-render"><span>Render</span></label>
+              <label><input type="radio" name="mode" value="minimal"><span data-th="ขั้นต่ำ">Minimal</span></label>
+              <label><input type="radio" name="mode" value="cpu-render"><span data-th="แสดงภาพ">Render</span></label>
             </div>
             <div class="fps-row">
-              <label for="fps-range">FPS limit</label>
+              <label for="fps-range" data-th="จำกัด FPS">FPS limit</label>
               <input id="fps-range" type="range" min="1" max="60" step="1">
               <input id="fps-number" type="number" min="1" max="60" step="1" required inputmode="numeric" aria-label="FPS limit, exact value">
             </div>
-            <button type="submit" id="apply" class="button" disabled>Apply</button>
+            <button type="submit" id="apply" class="button" disabled data-th="นำไปใช้">Apply</button>
           </form>
 
           <section class="panel">
-            <h3>Keys</h3>
+            <h3 data-th="แป้นพิมพ์">Keys</h3>
             <div class="keypad" id="keypad" role="group" aria-label="On-screen keys">
               <button type="button" tabindex="-1" data-key="KeyW" style="grid-area:w">W</button>
               <button type="button" tabindex="-1" data-key="KeyA" style="grid-area:a">A</button>
@@ -173,7 +183,7 @@
           </section>
 
           <section class="panel">
-            <button type="button" id="shutdown" class="button danger"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Shut down client</button>
+            <button type="button" id="shutdown" class="button danger"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span data-th="ปิดไคลเอนต์">Shut down client</span></button>
           </section>
         </div>
       </div>
@@ -181,15 +191,15 @@
 
     <section id="split" class="split" aria-labelledby="split-title" hidden>
       <div class="split-head">
-        <div><h2 id="split-title">Side by side</h2>
+        <div><h2 id="split-title" data-th="แบ่งจอ">Side by side</h2>
           <p class="muted">Click a screen to control only that account. Alt (Option) + 1 to 9 jumps between screens. Drag a corner to resize.</p></div>
         <div class="split-tools">
           <label class="pane-size">Size <input type="range" id="pane-size" min="4" max="24" step="1" title="Size of all screens"></label>
-          <button type="button" id="fit-panes" class="button" title="Make every screen the same size and fit the window">Fit</button>
+          <button type="button" id="fit-panes" class="button" title="Make every screen the same size and fit the window" data-th="พอดีจอ">Fit</button>
           <button type="button" id="toggle-list" class="button">Hide list</button>
-          <button type="button" id="clear-panes" class="button" hidden>Clear</button>
+          <button type="button" id="clear-panes" class="button" hidden data-th="ล้าง">Clear</button>
           <button type="button" id="add-all" class="button" hidden><span id="add-all-label"></span></button>
-          <button type="button" id="add-pane" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add screen</button>
+          <button type="button" id="add-pane" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-th="เพิ่มจอ">Add screen</span></button>
         </div>
       </div>
       <div id="panes" class="panes"></div>
@@ -218,22 +228,22 @@
 
     <section class="fleet" aria-labelledby="fleet-title">
       <div class="fleet-head">
-        <h2 id="fleet-title">Accounts and clients</h2>
+        <h2 id="fleet-title" data-th="บัญชีและไคลเอนต์">Accounts and clients</h2>
         <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input type="search" id="search" placeholder="Find account, game or Place ID" aria-label="Find by account, game or Place ID" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+          <input type="search" id="search" placeholder="Find account, game or Place ID" data-th-placeholder="ค้นหาบัญชี เกม หรือ Place ID" aria-label="Find by account, game or Place ID" data-th-aria-label="ค้นหาบัญชี เกม หรือ Place ID" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
           <kbd aria-hidden="true">/</kbd>
         </label>
-        <div class="segmented filters" role="group" aria-label="Show">
-          <button type="button" data-filter="all" aria-pressed="true">All <span id="count-all"></span></button>
-          <button type="button" data-filter="running" aria-pressed="false">Running <span id="count-running"></span></button>
-          <button type="button" data-filter="stopped" aria-pressed="false">Not running <span id="count-stopped"></span></button>
+        <div class="segmented filters" role="group" aria-label="Show" data-th-aria-label="แสดง">
+          <button type="button" data-filter="all" aria-pressed="true"><span data-th="ทั้งหมด">All</span> <span id="count-all"></span></button>
+          <button type="button" data-filter="running" aria-pressed="false"><span data-th="กำลังทำงาน">Running</span> <span id="count-running"></span></button>
+          <button type="button" data-filter="stopped" aria-pressed="false"><span data-th="ยังไม่เปิด">Not running</span> <span id="count-stopped"></span></button>
         </div>
       </div>
 
       <div class="roster">
-        <div id="roster-loading" class="skeletons" role="status" aria-label="Loading accounts"><i></i><i></i><i></i><i></i><i></i></div>
+        <div id="roster-loading" class="skeletons" role="status" aria-label="Loading accounts" data-th-aria-label="กำลังโหลดบัญชี"><i></i><i></i><i></i><i></i><i></i></div>
         <section id="running-section" aria-labelledby="running-title" hidden>
-          <div class="section-head"><h3 id="running-title">Running</h3>
+          <div class="section-head"><h3 id="running-title" data-th="กำลังทำงาน">Running</h3>
             <div class="section-actions">
               <button type="button" id="sync-all" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg><span id="sync-all-label"></span></button>
               <button type="button" id="shutdown-all" class="button danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span id="shutdown-all-label"></span></button>
@@ -241,23 +251,23 @@
           <ul id="tiles" class="tiles"></ul>
         </section>
         <section id="saved-section" aria-labelledby="saved-title" hidden>
-          <div class="section-head"><h3 id="saved-title">Saved accounts</h3>
+          <div class="section-head"><h3 id="saved-title" data-th="บัญชีที่บันทึกไว้">Saved accounts</h3>
             <div class="section-actions">
-              <label class="sort">Sort by
-                <select id="sort"><option value="name">Name</option><option value="game">Game</option><option value="recent">Last saved</option></select>
+              <label class="sort"><span data-th="เรียงตาม">Sort by</span>
+                <select id="sort"><option value="name" data-th="ชื่อ">Name</option><option value="game" data-th="เกม">Game</option><option value="recent" data-th="บันทึกล่าสุด">Last saved</option></select>
               </label>
               <button type="button" id="start-all" class="button primary" hidden><svg class="icon" aria-hidden="true"><use id="start-all-icon" href="#i-play"/></svg><span id="start-all-label"></span></button>
             </div>
           </div>
           <div class="account-columns">
-            <label class="pick"><input type="checkbox" id="pick-all" aria-label="Select all listed accounts"><span class="pick-all-text" aria-hidden="true">Select all</span></label>
-            <span class="column-art" aria-hidden="true"></span><span aria-hidden="true">Account</span><span aria-hidden="true">Game</span><span class="account-place" aria-hidden="true">Place ID</span><span aria-hidden="true">Status</span>
+            <label class="pick"><input type="checkbox" id="pick-all" aria-label="Select all listed accounts" data-th-aria-label="เลือกทุกบัญชีที่แสดง"><span class="pick-all-text" aria-hidden="true" data-th="เลือกทั้งหมด">Select all</span></label>
+            <span class="column-art" aria-hidden="true"></span><span aria-hidden="true" data-th="บัญชี">Account</span><span aria-hidden="true" data-th="เกม">Game</span><span class="account-place" aria-hidden="true">Place ID</span><span aria-hidden="true" data-th="สถานะ">Status</span>
           </div>
           <ul id="saved-profiles" class="accounts"></ul>
-          <div id="bulk-bar" class="bulk-bar" role="group" aria-label="Selected accounts" hidden>
+          <div id="bulk-bar" class="bulk-bar" role="group" aria-label="Selected accounts" data-th-aria-label="บัญชีที่เลือก" hidden>
             <span id="bulk-count" role="status"></span>
-            <button type="button" id="bulk-clear" class="button quiet">Clear</button>
-            <button type="button" id="bulk-assign" class="button primary">Assign game</button>
+            <button type="button" id="bulk-clear" class="button quiet" data-th="ล้าง">Clear</button>
+            <button type="button" id="bulk-assign" class="button primary" data-th="กำหนดเกม">Assign game</button>
           </div>
         </section>
         <div id="roster-empty" class="roster-empty" hidden>
@@ -269,13 +279,13 @@
 
       <aside class="side" aria-label="Add a client">
         <section id="popular" class="popular" hidden>
-          <h3>Set up a popular game</h3>
+          <h3 data-th="เลือกเกมยอดนิยม">Set up a popular game</h3>
           <ul id="featured-games"></ul>
-          <button type="button" class="button" id="browse-games">Browse all games</button>
+          <button type="button" class="button" id="browse-games" data-th="ดูเกมทั้งหมด">Browse all games</button>
         </section>
         <details id="manual-launch" class="manual-launch">
-          <summary>Launch from Terminal</summary>
-          <p class="muted">Run this in the project folder.</p>
+          <summary data-th="เปิดผ่านเทอร์มินัล">Launch from Terminal</summary>
+          <p class="muted" data-th="ใช้คำสั่งนี้ในโฟลเดอร์โปรเจกต์">Run this in the project folder.</p>
           <div class="command"><code>./scripts/check-place --dashboard PLACE_ID</code>
             <button type="button" class="button icon-only" data-copy aria-label="Copy command" title="Copy command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
         </details>
@@ -286,34 +296,34 @@
   <dialog id="profiles" aria-labelledby="editor-title">
     <div class="profile-head">
       <h2 id="editor-title">Add account</h2>
-      <button type="button" id="close-profiles" class="button icon-only quiet" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <button type="button" id="close-profiles" class="button icon-only quiet" aria-label="Close" data-th-aria-label="ปิด"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <form id="profile-form" autocomplete="off">
       <p id="bulk-names" class="bulk-names" hidden></p>
       <div class="field" id="login-field" hidden>
-        <span class="field-title" id="login-title">Roblox account</span>
+        <span class="field-title" id="login-title" data-th="บัญชี Roblox">Roblox account</span>
         <div class="login-row" role="group" aria-labelledby="login-title">
           <span id="login-status" class="login-status" role="status"></span>
           <button type="button" id="login-start" class="button">Sign in with Roblox</button>
         </div>
         <div id="login-choices" class="login-choices" hidden></div>
-        <small class="muted">Opens Roblox's own sign-in page. The sign-in stays encrypted on this computer, so Start works without asking again.</small>
+        <small class="muted" data-th="เปิดหน้าเข้าสู่ระบบของ Roblox ข้อมูลการเข้าสู่ระบบจะถูกเข้ารหัสไว้ในเครื่องนี้ เพื่อให้เริ่มเกมได้ในครั้งถัดไป">Opens Roblox's own sign-in page. The sign-in stays encrypted on this computer, so Start works without asking again.</small>
       </div>
       <div class="field" id="name-field">
-        <label for="profile-name">Account label</label>
-        <input id="profile-name" required maxlength="32" pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,31}" placeholder="e.g. Test_01" spellcheck="false" aria-describedby="name-hint" title="Use letters, numbers, underscores or hyphens. Start with a letter, number or underscore.">
+        <label for="profile-name" data-th="ชื่อเรียกบัญชี">Account label</label>
+        <input id="profile-name" required maxlength="32" pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,31}" placeholder="e.g. Test_01" data-th-placeholder="เช่น Test_01" spellcheck="false" aria-describedby="name-hint" title="Use letters, numbers, underscores or hyphens. Start with a letter, number or underscore." data-th-title="ใช้ตัวอักษรอังกฤษ ตัวเลข ขีดล่างหรือขีดกลาง ห้ามขึ้นต้นด้วยขีดกลาง">
         <small id="name-hint" class="muted"></small>
       </div>
       <div class="field">
-        <label for="game-search">Game</label>
+        <label for="game-search" data-th="เกม">Game</label>
         <div class="game-box">
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="game-search" role="combobox" aria-autocomplete="list" aria-controls="game-picker" aria-expanded="false" placeholder="Search games or paste a Place ID" spellcheck="false">
-          <button type="button" id="toggle-games" aria-label="Toggle game list" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+          <input id="game-search" role="combobox" aria-autocomplete="list" aria-controls="game-picker" aria-expanded="false" placeholder="Search games or paste a Place ID" data-th-placeholder="ค้นหาเกมหรือวาง Place ID" spellcheck="false">
+          <button type="button" id="toggle-games" aria-label="Toggle game list" data-th-aria-label="เปิดหรือปิดรายชื่อเกม" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
         </div>
         <div id="suggestions" hidden>
           <div class="picker-meta"><span id="match-count" role="status"></span><span id="chart-date"></span></div>
-          <div id="game-picker" role="listbox" aria-label="Games"></div>
+          <div id="game-picker" role="listbox" aria-label="Games" data-th-aria-label="เกม"></div>
         </div>
         <div id="chosen-game" hidden></div>
         <input type="hidden" id="profile-place">
@@ -321,8 +331,8 @@
       <p id="profile-message" class="form-message" role="status"></p>
       <p id="prompt-note" class="muted">Only labels and Place IDs stay in this browser. Start opens a private macOS sign-in prompt. The client then runs in the background.</p>
       <div class="dialog-actions">
-        <button type="button" id="remove-profile" class="button danger" title="Forget this shortcut. Running clients stay open." hidden>Remove</button>
-        <button type="button" id="save-another" class="button">Save and add another</button>
+        <button type="button" id="remove-profile" class="button danger" title="Forget this shortcut. Running clients stay open." data-th-title="ลบทางลัดนี้โดยไม่ปิดเกม" hidden data-th="ลบ">Remove</button>
+        <button type="button" id="save-another" class="button" data-th="บันทึกแล้วเพิ่มอีกบัญชี">Save and add another</button>
         <button class="button primary" id="save-profile">Save account</button>
       </div>
     </form>
@@ -428,6 +438,35 @@
       <img data-place="7554888362" alt="[❄️] Squid Game X" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCACWAJYDASIAAhEBAxEB/8QAHgAAAQUAAwEBAAAAAAAAAAAABwAEBQYIAgMJAQr/xABEEAABAwMDAgQDBAcFBgcBAAABAgMEBQYRABIhBzEIE0FRImFxFEKBoQkVIzJSkbEWJGJywRczgpLR8BgmNGNzsuGz/8QAGgEAAgMBAQAAAAAAAAAAAAAAAwQBAgUGAP/EAC8RAAEDAgMFCAIDAQAAAAAAAAEAAgMRIQQSMUFRcZGxBRMiYYGhwfAU4TJS0fH/2gAMAwEAAhEDEQA/AMoeFK07IvK/ZMG95DDcYQXl0+PMmmHHlzBt8tl18AltJBUcjHIAzzye7P8AB9SOpd7dTLeqVqM9PanBp1PdoyHquuRFZU9IS2Xw8T+1QoE7U5PPwjnWcejjldsObIqosikXU06yWPs1dY85lPxBW9IS4khQ24yD2JHrq7XX4jeqFSZudhyjUyDDrdJjUQxYkcNtwojDnmNNxwF/DhWeVbjydPvjeL0Q2kHQq2QOkViXX1cvrpNRbdqduXLBieRbsirylB2VMjZU+H0E7E+elKinbhKcJ75zqrTaNZDPXqi2639tp1iR5Uan1GtZUVyQlQTIlJBB2JUdxSADhODjORpkfEd1Jn9WLV6kv0emP3bQYaIQmrYP9+CW1NBySPM+NzaojcNucD2Gut207tti9KBVZNsx6gpCkPiBUgl2M/zna4gLG5J9RkaqwP1TUY1WoLl8N9Nq3VW0KRS7XZtuyZrkt8XTQ64qqt1OOy2XNqN3CHdqFcY7rzghJzFWixZHU+1LhqNCos+1pduTIZU0/UDJbnRXnw0oKUQNjgyDxweRj2q7/U3q/LftsW7bdKsqHQpyqjEhW6y2y0qQpOxTiw46sqJRlJBONpIxojyKPXL86Q3TSZtqsWZVX5DFQjuWy2yw1PdSo7kyR5ijgZ3J2lICucaKI5gK0KO1+W2b3UJV7UoZ64da7UUzJTSbWtyp1GnoEhW5DzDaFNqUruoZJ4Pvpn/sdseI/cFVmW7PrkGl2DSriEP9YuRw7MfUgOftQDgELJAwe3GuV9XJ1Ruu2a+29b1Hh1eswkwKvcMCG23UagyNo8txfmFPx7EBWxKSrAB1ypPWPqBa7Dr8226NPpTVDi2/KYnMFbT7DAARwl0fEdoOckY9OdDf3zaA2qmo4Hzhzy7wtArf7qg94hOiFFpNq2JfNlfb6bSbriyHFUSqyPOdhPMOBtwJcSkb2ySNpIzwc+wz1KnVek5ZZcjnnlCYgA/ElHOtY0y67g8Rl+SBXqVHVQKDS1CPR4CEsRIjQUMJQgHjuo5JJPqeNCymdQOk7r6hVumMlCQceZDq7m7HvjKRoT8KZAM77m9PZWj7SbhGEQtAuRWt9+zyQW/tXWWshxiGsfOMgf0TpxAv+TTnN6qVSXF/+/HCx/I8aO0is+HuptbRSLuo6z95DrbgH81q/pqs1WgdGpJUIF4VuGT2TOib/wA0tgaD+ERo77zUDtuQmpaDx/YUPSOqVOr0dqn3JSWIMcKy1UaKwhh1j6gDC0/I6JFmX1WumdQjyYFU+30xxQVGqcVRCV/I4OUK90n8++gxcfTmjRaLMrNBuZFUai4JSI2w59j8X9RqZ6N9WotBqCItZhpcivJ8lb6OUlJ4w4g8KGPU5I/PQ2CaB1Aa/fv7Wk3FYPtEBs/gdsd/tKW481u+0fGdd/2JDSqs86kDH7Ve78++uq6/EDclwx17pjBC+434zp5YPS7o0qyWqlOoCvMKNwdRUpI3j6b8cdv5H10K7/XYsV9xuhW+thAOErXOeUfzVrVgLpG5w2nJY+Ij/HkdE/UJhUa1dtVWtERyO4tWSAHBnWc+ot73Amsv0uovlC21bVoSeNE2lXMYd1ISwNiAoJA3E4z8zoG9ZluRuqdUZcWSdyF5P+JIP+uiSucC2hsVmmhDrXCv/TeIw5EeWClTqsbidLUB07qpiR3gOFEaWtqIsyBYj82Yol2UR/ZJhYOdySdRVabS4CDjkEafWMT/AGEpnIyprP8AXUPUnil5aSex40piDQUTmHFbplTG0pUN3GFYOjt1XqbTVYpyWlZDDQSDnQFVMCSjnHx86vHVK40O1yQUEbUvLSMewUcazK0aOPT/AKtdmvortEu9hlCXFu4wNMK51xkQ462Ikrak8H4saCNVuRYQoJWR+OmFNsm57ypUyqUyMlVPjK2LkPyENJKu5CdxG7HrjtpgYggUCC5hcaDVaV6N3NUrkmyqjNcL9NglO1kH/wBRIVnykD6Ebj7YHvqG64Xx5CE0hh1JSyCp0o4C3D3P09B8gNO+nwR08tSLTyV+axTkz5BdxkSn0pz/AMqMpGgJfNxKqNSkLK8kqOhSSd6/MdBYemvM+1E9OThMM3DjU0c7iRYejaepKMnhxrCqXZfVqtE4LFJDaFfModP9QnWXFO6PvTmZ+q/DH1JmZ2mXJbig+p/cB/8A6HWdXpG0HB1WQ0kt/VvyflYTbx13k/A+F9fkBIOouRI3Z50pEjdnnjTBx7JOlnOV2hXSjzCx03rYz/vpCUf/AF/66gqBG818ach7yrFQjPL0vP8AIf8A5p3Z8fzHk8euo1dy6I7R4R92rU8G75NN6P26+HlfZ/McjO89nEgYH4gZ1RKnenmoWoK7judWabAEbw4TniOBVmHE/I4Uk/kdA+ZVUpbKd2T7DV4pCzOwaA9QCtnH1e6OR2paP8+FZ7XrP2u4gVqICnknI7jVM67tKHVWStS9xcixHc++WU64W/VyzUVuBWClQVn21ZLysg16NGuebLcbcchsoajhAH7NtAHmLWTwCSMce3PI1L3Va07j8LMYwvzgbvkKNsyI5PjOhpO5ScZ0tVuldSv7ESnktRES0LTtypQI79wRkaWnWYiDKMzqHgUg6GUGwB9QtSUSrW9dHTilqpjMaHUWo3nBMYbUuoTu3gp7Ajar09O5yMCyvTMOlY55wdDbpBdEinymEqKkxGWVoIz9whRX+RVqWq11MyJDgbXlB0qJc1QtB/iY19L3HGn/AFSU6qBGznGTruvG4/tK3HtxGX1H89UaZVkubCFDG4eumtdq/nJcAVlPmnBz9dBc633yVWuT6bWSoH4jjVkt++KjUkUi14qnV+e8iPGbQMpUpZTknnsCpX/Y1UrVqFJp7kmpVtgTo8dvDMIqID7isgZI52p5Jx64HrrotW9zQuo9ErjEZmM1CloV5CE/DsJwofXBPOqCXLI0eaajiJjLnGgPOm375LTd3XIZjN2y0v8AmqMpljdn0QHB/XOs/wA+cp95ZzyTq63d/cxdCGX9pTNQE4BBUCFnJIOPXOCDoRrqMhDhCh5g9x3/AO/w16FwyDgOintbM7FSZv7HqQtAMOuR/ClObaSpRk1gLVsGfhBSMn5fDrPsiRjOrxavW+5LVo6KVAkNJgoUpSWnmEqwScnng66qp1cmVRSlT6XSZKj3UY5BP8ydHkcCSQd3sAPhZTW+EA7K9SUO3nsk86bFec86tMq66TKJ82gx2z7sED+gGo4zredVzCfaJ/hUSP8A7aXRAAE6qCvKt2lM++XP58/66nrLIDiTqqVmqMTnIqIwUlllG0BQx/32Gp22ZQZWnnUtPiJVhsC1XCnUdXh/qUKtqUmK9VGEoKF7VDIUcg+4IzrK9xtGjVmfA84PCM6ptLo7LAPCvxGDo2N1CNXei92U50/HGbanMqJwApCv9QSPx0F7jYob1q/reM7PVWVyUeel9xK2ShSVEkfCFAhQHcnvoTnASuHDoB8LanY5+HjeN3Qn9KAaklUebgkEp4OdELqdeCP1FFoxkgo+yR0odH7qg2CAOPQgj+Q11dO7Apsvp7UbqriZCm3JX2KDGC/LQ8QnK1E4yQCQOCOc86p3UyGymqsxkrLMhhlLKkgEtnaCB3yQcAe/vqr5Qw5ShR4OV2HdKNDTqR94KkTHEpTsCwtRVuJT2Glrh9kWeSck6Wh5gkhBJuVltN19ucw1HKlZOzA/hPfRRqtHo1y9MUXAxCbi1GnSUtz1x1hvzGnOEKKexIUMfCM/F8tC20EYq8Zbiyy0lWVLB7DnJ1e+nkVF3WhXLZS4y1PlBt6I48vaVuoVkIBzjkFQA7ZIz24C1xzGq6JsbXwd2G3IPsLe6p5cpCfuOEj3c0kJp01xEdltzetXH7T159TpvBs+bV6oKZBZlz6ipRQIkWOpx0qB5ASnJJ0d7E/R9dUrsbbk1CK1aUJWD5tadDTmP/iGVj8QNaAB1pZc1FHJMcsbSTwWeK3ID0zy0J8phs7G288Ae/499fK7HTEqLqWgduEqGRg8pB1tB79H/blFiZq98SJs0DlUSMENpP1Ucn8tBu6/DBcjtyVqNAlQpDEFhDjMl54IErgAJR/jOCcHAH8somjTQFdIez8aI8749d3+Kq1ivuy7fcmSApD00MLUD6lKCM/jwfx1QhLys86uvVi35VqQqPDeRsUmM2HAk5AWE4UM/Ig6GiHTk86PG/MDT7Syxu0WOjmyvF6A8xU+6mhKJHoR89N5D3wKxpq3IyMaTrmUK0WqzBbRcSN6cknnXAM+x1z3DGM6+g98ahSvqEEH946mKY+Wzwon8NRKD31ZunsNufeNIjv48hUlG/PbaDk/01IptRImF7wxupNFf73lu2X09o9Ecy3Orf8AeZPcqDIPwgj2J/odUGl1WniFUae+25IS4pKG+SkcKz7g+muN+3XJvq/Z9VdBDa3fKjNDs2ykkIQPoAPxJOmaIENmetxK+zu4trHPftpeEd44uO1bOOm7sAR/xHhHDafU3VwvGrv23RLftxJcjGOpclyO4sqDBcVnbj04AJHoVHVf6kOKcrb7jqg6tSs7k8gj00wgxJN038yxMkpQiTITvkOcIQgnG4+2Afy1P9Z6J+oLslQCFJUwryyFDnjgHVJAa1dtqjQy97C7JoMo6qgggj4VEfLS0m1ApwRnHqBpaEoAqKgqyWTT36nMSwykFRPAJxn6+w0e/CD0Ch9RLmqtVrrr6LZoqkgPxl7ftb6j8DSV44GPiJHOCO2QdCLoVSV1694lHipU/Jqf9zS2fXzPgP04V39NbyiW7SuhvShy0qW+qRHhpXvlKG1T76zhTpx2OcY9gAPTTkIbG0yn04/rqncNhXY1zWu/i25vyHrS/kOFSHTbjsjo7Cdg2zSoNIUv/eJpzQDiz7uOd1H/ADEnTKqdYokukP1Dz1JZbzuDhwQR6d9ZOn3w9sWl5zc+OD8/n+PfVOql2S5TzMRt5akPL5QFHG7OBkaq99bBdHFO2FtWtAG5Fa8ep0y5EPPl1wxxlaUJ7ITnjONBivXRLlqUtUpwc8BKiANWJFJrlfkItugQZdTk7QVsQWFOuuqxnhKQSQNVy5+l922/VGabVrfq1LnPpK2os2E6y64kdylKkgkcHsNIkl38VMktHZXHxbVVKndaqlAcp1UzJRyWn18qQr/ocaGk6nrjuqU2N7ROQR7aKFw9Pq1SIqpMymzI7IIHmPMKSkE9uSMajYnS25qtQJdagUSoy6RFJEiaxFWthogAncsDanAIJyfUaszMwrn8cwTANk2aHahylY9Tg/PX1Ssp1ZqVYVUuGSWIEGRLf7+VHaUtRH0AJ03qthVigzRBnU+TDlKG4NSWVNq25IBwoA4zn+WnWuJFSFysmGdHcXChN3119SMnRIneHW/LfoLVbq9q1um0p7BRNl055phWe2FqSEnP11FDprUv1cucmFIVFSrYp8IVsB9t3bPP56p3oBpRGiwEkozAhVNtHvq12ZRqpIluyqdCkS3GGlKSiO2VrJxxgDXxFhzIkVqbIiPpjOKKG3FJVsUoegJ4J0XD0n6lWNZDdwqtiuUm35jbbqaw7T3UMLQsAoKXCnASrIIOecjHpoUktQQAtbBYARSiSZ1KaKmdOujNbMtqfXXm6NHyHEsyU75C/wDg+7/xEfQ6vU/w0W7cpd/VF0OU2rKJVtqCkutOKP8AEUgKTn3wr6aHpuWrtFxC5zrgcOVKUrKj9D3GpCj1txlWUrKT9dUbISdy3GYTBti7stLvMnpTRVW9ulN29LZrSK/T3UQXVhLc6IrzY7w/wuDjOPunB9xrr6uzft15S1oW4ltISlsKOSEBICQfnjWkrE6nrVGFKqwRLhOYG18b0nByAoH59j6aFHiI6UxbVmN3HR5Xn0mpOEOR3F7nIrxyooz95JAJB7jsfQkkj3UFdPuqQPZscTHvhNa0sdRrtQUCMKO17zUYGPh26WnM9ttuQPL/AHC2g477SRkjS0OqRDQBQ9StN+ELprXLduCLfdUgJi0gQnV095xxG55xWWwpKAdwABWckDtxomdYb2bZpDkUr3PSFDHPYA5J1Qa9dpTTo0NpDUOIykNtsMDalCEjCE/hz/PQ3r9ZdlKUpx1TpHAKlE4GizHRo0H+1XUYRzMNCWNu46nzpTluTWs1hany4leT2Pz03tKptv3XEbkLATlSkqV23BBwPxONV6fN5POTqHZqRi1Jh0HBbcSon250u0klJyzBhB8wt1eCnrpa9h1XqBQbonVG3k3Ow3FYuakAmTTVNqWeMAqCVbhkpBPwDj1F86mdMLltLqtYldqt9vdRreqsd40SuPyFuqLSUkrbIWpRSQXAcAkfF6EEDI/RLxI/7IV1wJsi0bwaqjjbik3RTTLLGzfgtELTszvOffA9tWG+/G3dt+3HQalKhUinQaC2tmmUalQ/IgxUrGF7WwrPPHdX3Ro2GeI3Mc7YR1SWYjG98NK1P6Ut1rnKnb4DF0zqolcoh2nPNLS22ATgglRBweO2vQzoj0ondObPsfpbNjwRbdYt+ai6G3J7Db6ps1IKU+SpQWpTaUJaBCTwv1xx5fOeKN1U+NMNuW2qQxKZl5XTyC4ptxLgSohWSlRThQyMgkZ510Xd4n71v3rL/tMlOR2rgTMjTWxGbUlhtbAQGwlJUSEjy08Z99Hmka+Quaa8/klLY4987wm33zRZtmJE6P3Re/T+uvyKLUETTENVhghaFNLUPTnaruCPQn3zoweFDo61O8TUWqXJKReJp9DkVWiGWsuiS82UhpOFE8pLilgZOCAR21mW9PFpWL3vSsXVX7VtiTU6oppb+YC9gUhsNgpBcJGQkZ55POqnTvFbeVPv2l3RSZqKPUaQrbBEFoIaYRyCkIOQUkEghWcg4PHGmDMw4fITUjTnt2FVfI2XDCJx8Q0+a7DyqtseEjr31H6p+IpVsXjU5lzW9cTctmq0io5citthlavhaV8LQCgE4AAwceo1RYzdu25RK5R8okW09cMmnpcJz+zx+zXn5bEnP46o9w/pAr4r1HqyKRblp2lWKw0WalXrfpP2eoS0q/eCnStWN3ckAHPII0Cneq1WbtRNvqS0IaZn27zNp8zfs2YznGMemNLwTiFxdrYo+Cd3L3PpSopRGrrLbBtjpvSqaohQYqbykLHZSSnIUPqDotdDJdLv3w9dSrVoVzXGzdybaVNns3AQ/S/ssfBcbjBK/wBks5SkLWDgHgDkjIdd60Va5raplEmlp2PT1Zac2nzCMEAE55AHA49Bq3VfxOV+p2hItmmwaPadFlISibGt+CI5mhPbznCVOLH+Eq289tUxEkb5M0elAPZN4kCWnd+Xt1QcqYLSVH2OugPllxtHqoBR+XtqUaLNRlqS4SGEIW44R32hJJ/pquqlfbJ78gJ2IWslCf4U/dH4DA0mBtV3PtTerrSqgpK0nOMaInWGnpuHpE+8wcfq9TMnan+HO0/kvOg7AkkKxn8dGOzZKrgs6q0h9JUiVEdipPvlB2n8Dj+WjG8Z8r8keJwJczeKLMdSWh58FhWWghKQojGcJAPH10tNHnC60w2w2ULaSUuH+I5OD/LS0Tu3bFyBxTCauBqjvXJ32mNtSsJUBwojPOqRMkuNhXmOpWf8KSB+ZOnzs8vheFcemmC6XImkhppbqsZwhJJ0Akk0XVSvaBm2qAnS9iVH11DqUV8ZJKjqbl0h1TmwoIKTyCPXT1i03YkMyJDS0rcSfLStOOO2dEa2gqsGSQyPoFFoeS3HPxALUcHnkD/9/wBNcfNGO+nyac4zGdTtIKykZ+XOmarfccX8KnEKP8J76rlqi9+QLJuFpU4AffXo7+j4sbo91csibR7nsin1G6qQrzHJCnXUrlRlq+FZCVgZSTsOB22epOvOoUKQk+px76M3hm6s1Poh1Mo1yRdziIzu2VHzgSGFcONn6pzj2IB9NXYKJKd+cUGq9B/F74KOnczohVqz08tZii3BR8T1CK44syGEg+aghSj2Sd4xz8GPXXlvaliza1cUWmw4y5EuXISwyygZUtalbUpHzJIGvfSi1um3FSafWaY8ibRqrHQ+0sDKXG1jIyPocEH6ayH0V8JzNjeLa5Z7sP8A8t282KnSlqHwrMgqDCRnv5e10Z/iaSfXRC1JRyluqLdj+CXo3aNj0WmVqzodcrrERtEyet57c+9j41ABYAG7OBjtjWAfHtC6cWtfjVqWDbUOimlJP6ykxnFrU4+rkNfEojCBjOPvKIP7uvSLxCdZIvQ3pRV7qfKF1Z0fZaVHc58yQoHaceqUgFZ+ScdyNeJ101Obc9Wlzpb65MmQ6p155xWVOLUolSifUkknUOFrIkDzmzOKr7KklZwT/M6loaw/ltSQfhJBAwQQCdRf2QsnBBz9NTVHjLbeS4UKIKSO3uDoeSy248Q3NSqe0yXDpdJqb8rKnpMZyPHbT3KlAjcfYD/TVXThCQM4OpebR5SJi0PJO5sBOAOAMDtqOXS3nHgAknkarlV3Ygcl3wndqhzor9Lq66y8pCTuLCkKQMZ754/LQyi0V3+E6INjRXKGRLUn9o4tJCSOwHb/AFOix21R4pCXiii+oNhUik31VU05PlQ1lDhZOD5Ti0hS0D5Ak/Tt6aWpG92lw6y8+sfsZa1SGlFWdwUonn5g8fhpa2YA0RNXBY7P+VJW1z99dUNIE4OEYI2nka9AvC3cjla6CQbV6Z3lS7F6ktTnnp6ZrDfmVZBUothLikqOAkpGEgkFJyADk+dsx1tLolR07G1H4mx9w/8AT21oXpF1a6J21a1JN0WNcFUuiEpTjsyBWPIYkq8xSkZT3RhO1Pw+2e51gs1qurxRJblOxEUW5XqRfnUm7uoUNFRvakJQtSJLaNhfUk7XdqAEkbUpIKeMHIwcENLBu6d1hhV+3ru8mpIENcuNK8hCFxlpIHw7QP4gfwIOQdVS5PGNJvLq3cF2TqLH/VVaaRFfoocylLCEbEDeRyoDOSRg7lcDjFssCrW5d9tXRTun8J6jVx2KpxaZxLqnWRwpDatx2nKgOR94fUb+GeC1rGnfUb/gpnByZgxjHaA1b/bX0NrX0opnxFxW5Hhd6BMpCdrTNRG4Dv8AtGwNW26kp/s34XPhAXHpkoDA758of0GhFaniYs5/pbTrB6j2lMuGm0eS5Jpc+lzvs0hgLUVLbUCCFJJUec+3HAOoi9/FbFurqNatXi0BNJta14qIFLojUjeptlIIypwj4lnIycdgByck5kRDZGuOgI6rJw7ssrC7QGvuj10ku2r2D078SNfoMlMGsRqpFejyiyh3yyqU8lXwrSUnKSRyNV6+68x4gPCnXr8uSmQWb3tSqMRhWoUZDC57Tqm07HAkAEjzCe3G0EYyrI76Z+K20LcpPU2j3Rak6tUm85jchTUOeGFsJQ44sJ3bTk5WORjt89QHUnxCwr8s+m9PrHtdNmWTFlGa5D+1KlSZ0kjHmvukDOB2TjA45O1OKPILiQhy3kcRvWvv0dPWSbWbZqnT+el59qnIM+A/tJS02pYDjRPp8agpP+ZfsNbNXOU40EEd8An30FfCD0GT0W6RwkTo/l3PXdkyobh8bKSP2bJ/yJJJH8SlfLRTol6UK57kui3KbJDtXttxluc1xgeY2FpKfcfvJPsUka8Embkleafj86v1O/urEigrbeh0i3CqFHjOgpKnO7jxH+IgYP8AClJ9Tr5RIJ6XWnadOtelw5N0V9oPOz5SAVAlKVFIJxgfEAOccE4ydHn9Iv0DRWrdi9TqNHzJhpTErCG08qbzhp4/5SdhPsUeiTrJtD61WjW7RptvX3BnCRS0hqLUacU7tgAABBIwcAA984B4OnsI9rS6podh9b8LbVr9nyMZnvRxFieN73oSNqc9UrQvO6rnttmvUuE3VJ6zCifYinL6itIG7BPOVpH462rflp2xXumV09FqPTYq6vZtAhTYclLQ82RJbCluc98qBbB+b51luzfEx0yoPUuyapUYFbkW/a7DxaQ2y0t554oQholKnEgBO3dnOcgcatNjfpJ7jc6qefcbqpViuSHyaVEhMfaEMkL8pKV/CSpOUd1c4OTzoWILTKS01G/0Q8YQ6cmN2YWv58rqN8P8qJAsyqyKgy3JD9TQ0tTqAf3w02Bz6ZI016W2BT7Eva4p8mOlxqPJbp0MOJB3ectO0jPqEqR/zHQ7r/XqzmKBfVKtxipsM1OsGbSRIZbR5DHmNrCF7XDgpCSBjPYfPUnc3ikodbds9bUWUymHNZm1YeWgeYtATkN4V8Q/f/ex938NKOaEMZmN2C3rUe1ityHFQ93GXHxMHuSQeVitO+GeKz/4g+pTjUKM7INFR5KH2klCV4Z2kg9udCTxW1C/lm3Gb7YoDLqRIXF/UaUgHJbC9+D8k4/HUf0Y8Xdh2d1aviv1yFWX6FXKYmCw3CZaL6ThsKKgpwAD4VYIJ9ONC/q/d3R+UKYOmcW6I0kuLE03AWdhQQNmzy1HnOc51kTEOleWmxJ6rLzj8x0guKlCzqFW1ifEZXkpQwNv0ydLUd1OQ2s0mQD+0cYIUPoo4P56WixPIbTj1WNj464lx4dEPUy1oGUn0xg9iNN1yVBRwcD210+ZxjXWo6QaFpySZgnbT7qVApUTnU9CuaVT2U/ZZLrDmClS2llJ78jI/DVdjZLTnJyeBjXY02pCVZ9FY/LRgLVSJfR1ApNU9bndWfnrodeUMndjXS2rjXxw5znnUFXBXFEhx1wJSrj31tv9HL0Cb6jdRU3LWGPNt63FIkrStOUyJOcstfMAjer5JAP72sRsuJQ8D7a3B4cf0hcXoJ05p9q03p9BlhhSnZE12oqSuU8o/E4oBHHASkD0CQOcaqLFQ6tLL046o3/F6XdP7hvaqgCPS4qnW2lnHmuHhtv6qWUp/HXll4a/FNJsXxCIueszFOxK1JcZrTij++28vctw/NK8L/4SPXXDxZfpCKx4i7MgWyigx7bprEn7U+mNKU8ZKgkpQDlIwE7lHHOSQfTWPoNZWzL8zce+dXqgBu9fouq9HhVWlTqdUI6KhRakwpl9s/EhxpaSCPoQe+vETxVdGpnRDqhV7fWpbsRC/PgyVD/fxlEltf14KTj7yVD01ozo9+lVrVg9NqHa1StGHcDtKjCKmovzltuONpJDYUkJPKU4TnPOM6Dni38YkPxLU6lIfsuJQqlTXFFqoRpqnVKaUPibUkoGRkJIOeMH3OvLzQQsxfbnckbjruhzXUPpUlRBHrqM371nBzn56exVpaOT+J15Gabrg9LdYcKCTka4fb3SBzrhUKgJjoKUhCUjAI7nTYL1RXbQaKSj1JxJ4VqZpMpb8lG45CeTqrIXg6nqU8lts4OTnk41CYjPiVuuFiRWaVDfabU75CiyraM4zyP9dLUhZFeYgiQiQjzUKAIHz0tGDXUsUd8UMjsz61QfJ25GuBVzpaWqUusgOJartbNvtvRftKyCQkHb9dV2c4RNkI9A4f66WlpuUAMbRJQOLpHErghQVnHpxr4pXGlpaVT7U2UfXXEOLT2URpaWqIy4LcUQcqzrik8DS0tTsQjquaXVp7KOkXVHuc6Wlry8kklJyONOmVBxYSfvcaWlqwUJkfhUR7a+bsaWlqF6tAuSTqTpzytih6DS0tVRmKZgXCullW1sK3e+lpaWjtNlDnOrqv/Z">
     </template>
     <!-- Roblox chart end -->
+  </dialog>
+
+  <dialog id="pro-dialog" aria-labelledby="pro-title" aria-describedby="pro-description">
+    <header class="pro-header">
+      <svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg>
+      <strong>EasyAFK Pro</strong>
+      <button type="button" id="pro-language" class="button quiet">ไทย</button>
+      <button type="button" id="pro-close" class="button quiet icon-only" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <div class="pro-body">
+      <h2 id="pro-title"></h2>
+      <p id="pro-description"></p>
+      <form id="pro-form" class="field" autocomplete="off">
+        <label for="pro-key" data-copy-pro="key"></label>
+        <input type="password" id="pro-key" required maxlength="80" spellcheck="false" autocapitalize="off"
+               autocomplete="off" placeholder="EAFK-XXXXX-…" dir="ltr" autofocus>
+        <button type="submit" class="button primary" id="pro-submit" data-copy-pro="activate"></button>
+      </form>
+      <p id="pro-problem" role="alert"></p>
+      <div class="dialog-actions" id="pro-linked">
+        <button class="button" type="button" id="pro-remove" data-copy-pro="remove"></button>
+        <button class="button primary" type="button" id="pro-check" data-copy-pro="check"></button>
+      </div>
+      <section id="pro-preferences" hidden></section>
+      <a id="pro-account" target="_blank" rel="noopener noreferrer" data-copy-pro="account"></a>
+      <p class="muted" data-copy-pro="privacy"></p>
+    </div>
   </dialog>
 
   <dialog id="confirm" aria-labelledby="confirm-title">

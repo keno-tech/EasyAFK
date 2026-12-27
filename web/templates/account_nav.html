@@ -1,0 +1,6 @@
+<nav class="account-tabs" aria-label="{% if th %}เมนูบัญชี{% else %}My account{% endif %}">
+  <a href="/account/" {% if page == "overview" %}aria-current="page"{% endif %}>{% if th %}ภาพรวม{% else %}Overview{% endif %}</a>
+  <a href="/account/billing/" {% if page == "billing" %}aria-current="page"{% endif %}>{% if th %}การชำระเงิน{% else %}Billing{% endif %}</a>
+  <a href="/account/security/" {% if page == "security" %}aria-current="page"{% endif %}>{% if th %}ความปลอดภัย{% else %}Security{% endif %}</a>
+  <a href="/help/tickets/">{% if th %}คำขอ{% else %}Tickets{% endif %}</a>
+</nav>

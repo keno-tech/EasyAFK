@@ -1,0 +1,34 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>{% block title %}Operations{% endblock %} · EasyAFK</title>
+  <link rel="icon" href="{% static 'site/logo.svg' %}">
+  <link rel="stylesheet" href="{% static 'operations/console.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="{% url 'operations:index' %}"><img src="{% static 'site/logo.svg' %}" width="26" height="26" alt="">EasyAFK <span>Staff</span></a>
+    {% if not signing_in %}
+      <nav aria-label="Staff">
+        {% if perms.operations.view_customers %}<a href="{% url 'operations:index' %}" {% if request.path|slice:":5" == "/ops/" and request.path != "/ops/audit/" %}aria-current="page"{% endif %}>Customers</a>{% endif %}
+        {% if perms.support.change_ticket %}<a href="/help/staff/" {% if request.path|slice:":6" == "/help/" %}aria-current="page"{% endif %}>Support</a>{% endif %}
+        {% if perms.operations.view_auditevent %}<a href="{% url 'operations:audit' %}" {% if request.path == "/ops/audit/" %}aria-current="page"{% endif %}>Activity</a>{% endif %}
+      </nav>
+      <form class="signout" method="post" action="{% url 'operations:logout' %}">
+        {% csrf_token %}<span>{{ request.user.username }}</span><button class="minor">Sign out</button>
+      </form>
+    {% endif %}
+  </div>
+</header>
+<main class="wrap">
+  {% for message in messages %}<p role="status" class="notice {{ message.tags }}">{{ message }}</p>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

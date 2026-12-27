@@ -25,8 +25,9 @@ def online():
 
 
 class Supervisor:
-    def __init__(self, workers, online=online, clock=time.monotonic):
+    def __init__(self, workers, online=online, clock=time.monotonic, allowed=lambda: True):
         self.workers, self.online, self.clock = workers, online, clock
+        self.allowed = allowed
         self.pool = ThreadPoolExecutor(max_workers=8)
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -48,6 +49,8 @@ class Supervisor:
                 print(f"Rejoin check failed: {type(error).__name__}", file=sys.stderr, flush=True)
 
     def tick(self):
+        if not self.allowed():
+            return
         workers = [w for w in self.workers() if not w.demo]
         clients = list(self.pool.map(lambda w: w.recent(EVERY), workers))
         with self.lock:
@@ -108,7 +111,7 @@ class Supervisor:
         if why is None:
             return plan  # Never rejoin without knowing why the game ended. Ask again next time.
         plan, allowed = rejoin.cleared(plan, why, state, self.clock())
-        if not allowed:
+        if not allowed or not self.allowed():
             return plan
         plan = rejoin.launched(plan, why, self.clock())
         if "error" in worker.join(plan.place):

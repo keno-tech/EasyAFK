@@ -146,7 +146,9 @@ class LaunchTests(unittest.TestCase):
                     patch.object(launch, 'read_session', return_value='s'), patch.object(launch, 'graphics', return_value=[]), \
                     patch.object(launch.sp, 'Popen', return_value=client) as popen, patch('builtins.print'):
                 launch.launch('image', state, '123')
-        self.assertIn('tonic.place=123', popen.call_args.args[0])
+        command = popen.call_args.args[0]
+        self.assertIn('tonic.place=123', command)
+        self.assertEqual(command[command.index('--ulimit') + 1], 'core=1:1')
         return free
 
     def test_other_accounts_can_start_during_a_check(self):

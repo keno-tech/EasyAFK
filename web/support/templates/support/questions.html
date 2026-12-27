@@ -1,0 +1,53 @@
+<section id="license">
+  <h2>{% if th %}สิทธิ์และการชำระเงิน{% else %}License &amp; billing{% endif %}</h2>
+  <details>
+    <summary>{% if th %}ทำไมยังไม่เห็นคีย์หรือปุ่มดาวน์โหลด{% else %}Why can’t I see my key or download?{% endif %}</summary>
+    <p>{% if th %}ใช้ที่อยู่อีเมลเดียวกับตอนสมัคร แล้วรีเฟรช<a href="/account/">หน้าบัญชี</a>เมื่อ Stripe ยืนยันการสมัครแล้ว ต้องมีสิทธิ์ทดลองใช้หรือสมาชิกที่ยังไม่หมดอายุ หากชำระเงินแล้วแต่ยังไม่มีสิทธิ์ ให้ส่งคำขอในหมวดการชำระเงินโดยไม่ต้องแนบข้อมูลบัตร{% else %}Sign in with your checkout email and refresh <a href="/account/">your account</a> after Stripe confirms your plan. You need an active trial or subscription. If you’ve already paid and access is missing, open a billing ticket. Leave out any card details.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}ย้ายไปเครื่องใหม่หรือแก้ปัญหาเครื่องเต็มได้อย่างไร{% else %}How do I switch PCs or free a device slot?{% endif %}</summary>
+    <p>{% if th %}คีย์เดียวใช้ได้สูงสุด {{ device_limit }} เครื่อง เปิดรายการ<a href="/account/#devices">เครื่องที่เปิดใช้งาน</a> เลือกเครื่องเดิม กด <b>จัดการเครื่องนี้</b> แล้วเลือก <b>นำเครื่องออก</b> จากนั้นใช้คีย์เดิมเปิดใช้งานบนเครื่องใหม่{% else %}Your key supports up to {{ device_limit }} PC{{ device_limit|pluralize }}. Under <a href="/account/#devices">Activated PCs</a>, find the old device, choose <b>Manage PC</b> and then <b>Remove PC</b>. Activate the new computer with the same key.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}ถ้าคีย์รั่วไหลควรทำอย่างไร{% else %}What if someone else has my key?{% endif %}</summary>
+    <p>{% if th %}เลือก <b>เปลี่ยนคีย์ที่รั่วไหล</b> ใน<a href="/account/">หน้าบัญชี</a> แล้วยืนยัน คีย์เดิมจะใช้ไม่ได้และต้องเปิดใช้งานใหม่ทุกเครื่อง ห้ามส่งคีย์ให้ทีมงาน{% else %}Choose <b>Replace a compromised key</b> in <a href="/account/">your account</a> and confirm. This revokes the old key and all activations. Reactivate each trusted PC with the new key. Never send either key to support.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}จะดูใบแจ้งหนี้หรือยกเลิกการต่ออายุได้ที่ไหน{% else %}Where can I find invoices or cancel renewal?{% endif %}</summary>
+    <p>{% if th %}เลือก <a href="/account/">บัญชี</a> แล้วกด <b>จัดการการชำระเงิน</b> เพื่อดูใบแจ้งหนี้ เปลี่ยนบัตร หรือยกเลิกผ่าน Stripe ตรวจสอบวันสิ้นสุดสิทธิ์ในหน้าบัญชี การถอนโปรแกรมหรือนำเครื่องออกไม่ได้ยกเลิกสมาชิก{% else %}Open <a href="/account/">Account</a> and choose <b>Manage billing</b> to review invoices, update your card or cancel in Stripe. Check your account for the confirmed end date. Billing continues if you only uninstall the app or remove a PC.{% endif %}</p>
+  </details>
+</section>
+<section id="troubleshooting">
+  <h2>{% if th %}แก้ไขปัญหา{% else %}Troubleshooting{% endif %}</h2>
+  <details>
+    <summary>{% if th %}WSL เริ่มทำงานไม่ได้หรือแจ้งว่า Virtualization ปิดอยู่{% else %}WSL won’t start or virtualization is disabled{% endif %}</summary>
+    <p>{% if th %}เปิด Task Manager → Performance → CPU ตรวจสอบว่า Virtualization เป็น Enabled หากปิดอยู่ ให้ดูวิธีเปิด SVM หรือ Intel Virtualization Technology ในคู่มือของผู้ผลิตเครื่อง อัปเดต WSL แล้วเปิด EasyAFK Pro อีกครั้งหลังรีสตาร์ตตามที่ Windows แจ้ง{% else %}Open Task Manager → Performance → CPU. Check for <b>Virtualization: Enabled</b>. If disabled, follow your PC maker’s instructions for SVM or Intel Virtualization Technology. Update WSL and reopen EasyAFK Pro after any requested restart.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}ติดตั้งค้างหรือแดชบอร์ดไม่เปิด{% else %}Setup stalled or the dashboard didn’t open{% endif %}</summary>
+    <p>{% if th %}ตรวจสอบพื้นที่ว่างและการเชื่อมต่ออินเทอร์เน็ต ให้เวลาสร้างระบบครั้งแรก เปิดตัวโปรแกรมไว้ แล้วดู <b>View setup log</b> บนเครื่อง ตรวจสอบว่าไม่มีโปรแกรมอื่นใช้พอร์ต <code>8765</code> และเปิด EasyAFK เพียงรุ่นเดียว หากต้องขอความช่วยเหลือ ให้สรุปข้อผิดพลาดสั้น ๆ โดยไม่ส่งไฟล์บันทึก{% else %}Check free disk space and internet access. Allow time for the first build. Keep the launcher open and choose <b>View setup log</b> locally. Check that only one edition is open and port <code>8765</code> is free for EasyAFK. Summarize the error in your own words if you contact support. Keep logs on your PC.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}เปิดใช้งาน Pro ไม่สำเร็จ{% else %}Pro activation failed{% endif %}</summary>
+    <p>{% if th %}ตรวจสอบสถานะสมาชิกและจำนวนเครื่องใน<a href="/account/">หน้าบัญชี</a> คัดลอกคีย์ปัจจุบันใหม่ทั้งชุด ตรวจสอบว่า WSL เชื่อมต่ออินเทอร์เน็ตได้ หากลองหลายครั้งติดกัน ให้พักก่อนลองอีกครั้ง{% else %}Check your plan and device count in <a href="/account/">your account</a>. Copy the entire current key again. Confirm that WSL can reach the internet. If you’ve made several attempts in a row, wait before retrying.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}ไม่พบทางลัดบัญชีที่บันทึกไว้{% else %}My saved account shortcuts disappeared{% endif %}</summary>
+    <p>{% if th %}เปิดแดชบอร์ดจากตัวโปรแกรมเดิมด้วยโปรไฟล์เบราว์เซอร์และพอร์ตเดิม ตรวจสอบตัวกรองการค้นหา ทางลัดอยู่ในเบราว์เซอร์บนเครื่อง ส่วนการเข้าสู่ระบบ Roblox ที่บันทึกไว้จัดการโดยตัวโปรแกรมบน Windows{% else %}Reopen the dashboard with the same browser profile and port. Clear search filters. Dashboard shortcuts live in that browser. The Windows launcher manages saved Roblox sign-ins separately.{% endif %}</p>
+  </details>
+</section>
+<section id="faq">
+  <h2>{% if th %}คำถามที่พบบ่อย{% else %}Frequently asked questions{% endif %}</h2>
+  <details>
+    <summary>{% if th %}ไม่ได้รับรหัสเข้าสู่ระบบ EasyAFK ต้องทำอย่างไร{% else %}I didn’t get my EasyAFK sign-in code. What should I check?{% endif %}</summary>
+    <p>{% if th %}ตรวจสอบอีเมลและโฟลเดอร์สแปม ใช้รหัสล่าสุดภายใน 10 นาทีในเบราว์เซอร์เดิม หากยังไม่ได้รับ ให้ติดต่อ{% else %}Check the address and your spam folder. Use the latest code in the same browser within 10 minutes. If you’re still locked out, email{% endif %} <a href="mailto:{{ support_email }}">{{ support_email }}</a>{% if th %} โดยไม่ส่งรหัส{% else %} without sharing any codes.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}ปิดหน้าต่างโปรแกรมได้ไหม{% else %}Can I close the launcher?{% endif %}</summary>
+    <p>{% if th %}ย่อหน้าต่างไว้หากต้องการใช้งานต่อ เมื่อปิดตัวโปรแกรมบน Windows แดชบอร์ดและไคลเอนต์ที่เปิดอยู่ทั้งหมดจะหยุดทำงาน{% else %}Minimize it to keep working. Closing the Windows launcher stops the dashboard and all running clients.{% endif %}</p>
+  </details>
+  <details>
+    <summary>{% if th %}อัปเดต EasyAFK Pro อย่างไร{% else %}How do I update EasyAFK Pro?{% endif %}</summary>
+    <p>{% if th %}ปิดตัวโปรแกรม แล้วเรียกใช้<a href="/download/">ตัวติดตั้ง Pro รุ่นล่าสุด</a> รุ่น Pro ไม่อัปเดตอัตโนมัติจากรุ่นชุมชน ทั้งสองรุ่นใช้บัญชีที่บันทึกไว้และระบบ WSL ร่วมกัน{% else %}Close the launcher and run the <a href="/download/">latest Pro installer</a>. Pro skips community auto-updates. Both editions share saved accounts and the WSL installation.{% endif %}</p>
+  </details>
+</section>

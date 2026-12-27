@@ -17,11 +17,14 @@ import uuid
 import budget
 import profile_lock
 import saved_accounts
+import subscription
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".cache" / "tonic-dashboard"
+# Linux ignores a zero core limit for piped collectors such as /wsl-capture-crash.
+# Exactly one byte trips the kernel's recursion guard (fs/coredump.c) and is too small for an ELF core.
 BASE = ["--rm", "--init", "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
-        "--security-opt=no-new-privileges", "--ulimit", "core=0", "--log-driver", "none",
+        "--security-opt=no-new-privileges", "--ulimit", "core=1:1", "--log-driver", "none",
         "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=4g,mode=1777", "-w", "/tmp", "-e", "HOME=/tmp"]
 DOWNLOAD_LIMIT = 1200  # Seconds. The package is about 240 MB, and connections can be slow.
 MAX_AGE = 86400  # Roblox updates often, so the package is downloaded again every day.
@@ -330,6 +333,10 @@ def after_check(name, place):
 
 
 def launch(image, state, place, *, dialog=False, account=None):
+    # The CLI and the dashboard share this entry point. Preparation and sign-in can take minutes.
+    access = subscription.Subscription()
+    if not access.verify()["active"]:
+        raise SystemExit("Open the dashboard to activate EasyAFK Pro.")
     name = 'tonic-live-' + uuid.uuid4().hex
     proc = None
     try:
@@ -347,6 +354,8 @@ def launch(image, state, place, *, dialog=False, account=None):
             if json.loads(state.read_text()).get("volume") != volume:
                 raise SystemExit("Installation changed while waiting. Relaunch to verify it.")
             capacity(image)
+            if access.origin and not subscription.Subscription(access.origin, access.path).verify()["active"]:
+                raise SystemExit("Verify EasyAFK Pro in the dashboard before launching.")
             cmd = ["docker", "run", *BASE, "--name", name, "--label", "tonic.dashboard=local",
                    "--label", "tonic.account=" + os.getenv("TONIC_ACCOUNT_LABEL", ""),
                    "--label", "tonic.place=" + place,

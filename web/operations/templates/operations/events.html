@@ -1,0 +1,16 @@
+<div class="card table">
+  <table>
+    <thead><tr><th>Time · UTC</th><th>Staff</th><th>Action</th><th>Account</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for event in events %}
+      <tr>
+        <td data-col="Time · UTC">{{ event.timestamp|date:"Y-m-d H:i:s" }}</td>
+        <td data-col="Staff">{{ event.actor.username|default:"Former staff" }}</td>
+        <td data-col="Action">{{ event.get_action_display }}{% if event.device_id %} #{{ event.device_id }}{% endif %}</td>
+        <td data-col="Account">{% if event.customer_id %}#{{ event.customer_id }}{% else %}—{% endif %}</td>
+        <td data-col="Reason">{{ event.get_reason_display|default:"—" }}</td>
+      </tr>
+    {% empty %}<tr><td class="empty" colspan="5">No staff activity recorded.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>

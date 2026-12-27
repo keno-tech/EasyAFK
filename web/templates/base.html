@@ -1,0 +1,86 @@
+{% load static %}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#080a15">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="{% static 'fonts/dm-sans.woff2' %}">
+  <title>{% block title %}EasyAFK Pro{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'site/logo.svg' %}">
+  <link rel="stylesheet" href="{% static 'site/base.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip" href="#main">{% if th %}ข้ามไปยังเนื้อหา{% else %}Skip to content{% endif %}</a>
+  <header class="site-header">
+    <div class="container site-bar">
+      <a href="/" class="wordmark" aria-label="EasyAFK Pro">
+        <img src="{% static 'site/logo.svg' %}" width="30" height="30" alt="">
+        EasyAFK <span>Pro</span>
+      </a>
+      <nav class="site-nav" aria-label="{% if th %}เมนูหลัก{% else %}Main{% endif %}">
+        <a href="/#features">{% if th %}ฟีเจอร์{% else %}Features{% endif %}</a>
+        <a href="/#demo">{% if th %}ตัวอย่าง{% else %}Demos{% endif %}</a>
+        <a href="/#pricing">{% if th %}ราคา{% else %}Pricing{% endif %}</a>
+        <a href="/download/">{% if th %}ดาวน์โหลด{% else %}Download{% endif %}</a>
+        <a href="/help/">{% if th %}ช่วยเหลือ{% else %}Support{% endif %}</a>
+      </nav>
+      <div class="site-tools">
+        <form action="/language/" method="post">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{% if request.path == '/en/' %}/th/{% elif request.path == '/th/' %}/en/{% else %}{{ request.get_full_path }}{% endif %}">
+          <button class="switch-language" type="submit" name="language"
+                  value="{% if th %}en{% else %}th{% endif %}" lang="{% if th %}en{% else %}th{% endif %}"
+                  aria-label="{% if th %}Switch to English{% else %}เปลี่ยนเป็นภาษาไทย{% endif %}">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>
+            </svg>
+            {% if th %}English{% else %}ไทย{% endif %}
+          </button>
+        </form>
+        {% if user.is_authenticated %}
+          <a class="button small" href="/account/">{% if th %}บัญชี{% else %}Account{% endif %}</a>
+          <form action="/logout/" method="post">
+            {% csrf_token %}
+            <button type="submit" class="logout" aria-label="{% if th %}ออกจากระบบ{% else %}Sign out{% endif %}"
+                    title="{% if th %}ออกจากระบบ{% else %}Sign out{% endif %}">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M10 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5m6 3 5 5-5 5m5-5H9"/>
+              </svg>
+            </button>
+          </form>
+        {% else %}
+          <a class="button small" href="/login/">{% if th %}เข้าสู่ระบบ{% else %}Sign in{% endif %}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    {% if messages %}
+      <div class="container site-messages" role="status">
+        {% for message in messages %}<p class="{{ message.tags }}">{{ message }}</p>{% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <div class="container">
+      <a href="/" class="wordmark" aria-label="EasyAFK Pro">
+        <img src="{% static 'site/logo.svg' %}" width="22" height="22" alt="">
+        EasyAFK <span>Pro</span>
+      </a>
+      <nav aria-label="{% if th %}ลิงก์ส่วนท้าย{% else %}Footer{% endif %}">
+        <a href="/help/">{% if th %}ศูนย์ช่วยเหลือ{% else %}Help center{% endif %}</a>
+        {% if user.is_authenticated %}<a href="/help/tickets/">{% if th %}คำขอของฉัน{% else %}My tickets{% endif %}</a>{% endif %}
+        <a href="/#faq">{% if th %}คำถามที่พบบ่อย{% else %}FAQ{% endif %}</a>
+        <a href="/download/">{% if th %}ดาวน์โหลด{% else %}Download{% endif %}</a>
+        <a href="/privacy/">{% if th %}ความเป็นส่วนตัว{% else %}Privacy{% endif %}</a>
+        <a href="/terms/">{% if th %}ข้อกำหนดการใช้บริการ{% else %}Terms{% endif %}</a>
+      </nav>
+    </div>
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

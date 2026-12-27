@@ -53,10 +53,10 @@ LIST_CLOSE, CHAT = (1121, 73), (138, 34)
 ASIDE = (640, 680)        # Nothing to read there. A pointer on a word would hide it.
 
 
-def valid(choice):
+def valid(choice, bosses=game.BOSSES):
     return (isinstance(choice, dict) and set(choice) == {"boss", "difficulty"}
             and all(isinstance(value, str) for value in choice.values())
-            and choice["boss"] in game.BOSSES and choice["difficulty"] in game.DIFFICULTIES)
+            and choice["boss"] in bosses and choice["difficulty"] in game.DIFFICULTIES)
 
 
 class Choices:
@@ -71,10 +71,13 @@ class Choices:
             print(f"Saved raids are unreadable: {type(error).__name__}", file=sys.stderr, flush=True)
             saved = {}
         saved = saved if isinstance(saved, dict) else {}
-        self.all = {name: choice for name, choice in saved.items() if valid(choice)}
+        # Preserve retired choices on disk when an unrelated account changes its settings.
+        stored_bosses = (*game.BOSSES, "twin-devils")
+        self.all = {name: choice for name, choice in saved.items() if valid(choice, stored_bosses)}
 
     def get(self, name):
-        return self.all.get(name.lower())
+        choice = self.all.get(name.lower())
+        return choice if valid(choice) else None
 
     def set(self, name, choice):
         with self.lock:
@@ -128,9 +131,9 @@ def choose(screen, want, seen):
         return "wait", None
     if not screen.drawn and seen.blanks < UNDRAWN:
         return "wait", None
-    boss = screen.boss if screen.drawn else game.USUAL[screen.tab]
+    boss = screen.boss if screen.drawn else game.FALLBACK.get(screen.tab)
     if boss != want["boss"]:
-        usual = game.USUAL.index(want["boss"])
+        usual = game.BOSSES.index(want["boss"])
         left = [tab for tab in (usual, *range(len(game.TABS))) if tab not in (*seen.tabs, screen.tab)]
         return ("click", (game.TABS[left[0]], game.TAB_Y)) if left else ("fail", "boss")
     levels = list(game.DIFFICULTIES)
@@ -310,8 +313,9 @@ class Visit:
 
 class Keeper:
     """Looks at the accounts in turn. One at a time, because drawing needs the processor."""
-    def __init__(self, clients, turn, choices=None, clock=time.monotonic, sleep=None):
+    def __init__(self, clients, turn, choices=None, clock=time.monotonic, sleep=None, allowed=lambda: True):
         self.clients, self.turn, self.clock = clients, turn, clock
+        self.allowed = allowed
         self.choices = choices or Choices()
         self.stop, self.lock = threading.Event(), threading.Lock()
         self.sleep = sleep or self.stop.wait
@@ -346,6 +350,8 @@ class Keeper:
                                                        due=0.0 if choice else DONE)}
 
     def tick(self):
+        if not self.allowed():
+            return
         here = [(worker, client) for worker, client in self.clients() if client.get("place_id") == PLACE]
         due = []
         with self.lock:
@@ -367,7 +373,7 @@ class Keeper:
             return
         before = replace(before, looks=before.looks + 1)
         visit = Visit(worker, want, before.leave, lambda: self.going(worker.id, before), self.clock, self.sleep,
-                      self.stop.is_set)
+                      lambda: self.stop.is_set() or not self.allowed())
         try:
             result, reason = visit.run(TIDY_TRIES - before.tidied)
         except (OSError, ValueError):  # It closed, or its picture was damaged.

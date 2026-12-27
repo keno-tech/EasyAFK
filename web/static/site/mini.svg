@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none">
+  <defs>
+    <radialGradient id="floor">
+      <stop stop-color="#01071a"/><stop offset=".62" stop-color="#060d1b"/>
+      <stop offset="1" stop-color="#e69b5b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lid" x2=".95" y2=".45">
+      <stop stop-color="#b9c9d8"/><stop offset=".36" stop-color="#718697"/>
+      <stop offset=".86" stop-color="#4a5d71"/><stop offset="1" stop-color="#92a8b5"/>
+    </linearGradient>
+    <linearGradient id="side" x2="1" y2="0">
+      <stop stop-color="#485d6a"/><stop offset=".05" stop-color="#293b48"/>
+      <stop offset=".4" stop-color="#354956"/><stop offset=".49" stop-color="#6e8494"/>
+      <stop offset=".53" stop-color="#536878"/><stop offset=".95" stop-color="#293b4a"/>
+      <stop offset="1" stop-color="#152635"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffb453" stop-opacity=".86"/><stop offset="1" stop-color="#faa44b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="vents" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1.25" fill="#122331"/>
+    </pattern>
+    <g id="unit">
+      <path d="m33 41 1-8 66-26 66 27v12q0 6-8 9l-49 22q-10 5-19 1L40 55q-7-4-7-7Z" fill="#111f2a"/>
+      <path d="M28 36q0-4 9-8L90 5q10-4 20 0l53 23q9 4 9 8v13q0 6-9 10l-53 23q-10 4-20 0L37 59q-9-4-9-10Z" fill="url(#side)" stroke="#253847"/>
+      <path d="M28 36q0-4 9-8L90 5q10-4 20 0l53 23q18 8 0 16l-53 23q-10 4-20 0L37 44q-9-4-9-8Z" fill="url(#lid)" stroke="#9eb2c4" stroke-width="1.3"/>
+      <path d="m32 44 55 24v8L32 52Z" fill="url(#vents)"/>
+      <g transform="matrix(1 -.434 0 1 111 70)">
+        <rect width="51" height="9" rx="3" fill="#132331"/>
+        <rect x="4" y="3" width="9" height="3" rx="1" fill="#020a10"/>
+        <path d="M18 4.5h4m3 0h3" stroke="#627487" stroke-width="2"/>
+        <ellipse cx="44" cy="4.5" rx="13" ry="10" fill="url(#glow)"/>
+        <rect x="40" y="3" width="7" height="3" rx="1" fill="#ffcc79"/>
+      </g>
+    </g>
+  </defs>
+  <ellipse cx="100" cy="151" rx="98" ry="42" fill="url(#floor)"/>
+  <path d="m33 113 67-26 66 25v32l-66 31-67-30Z" fill="#111e2a"/>
+  <use href="#unit" y="84"/>
+  <use href="#unit" y="63"/>
+  <use href="#unit" y="42"/>
+  <path d="M0 0h27l-5 7H-5zm-4 11h22l-5 7H-9zm5 11h21l-5 7H-4z" transform="matrix(1 -.44 1 .44 77 77)" fill="#1c3345"/>
+</svg>

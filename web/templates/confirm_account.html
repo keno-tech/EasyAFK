@@ -1,0 +1,22 @@
+{% extends "shell.html" %}
+{% block title %}{% if th %}ยืนยันอีเมล{% else %}Verify your email{% endif %} · EasyAFK Pro{% endblock %}
+{% block workspace %}
+<section class="panel stack verification">
+  <h1>{% if th %}ยืนยันอีเมล{% else %}Verify your email{% endif %}</h1>
+  <p class="muted">{% if th %}เพื่อปกป้องบัญชีของคุณ เราต้องยืนยันอีเมลอีกครั้งก่อนดำเนินการต่อ{% else %}For your security, confirm you have access to this email before continuing.{% endif %}</p>
+  <bdi>{{ user.email }}</bdi>
+  {% if issue %}<p class="problem" role="alert">{% if issue == 'email' %}{% if th %}ส่งรหัสไม่สำเร็จ กรุณาลองใหม่ภายหลัง{% else %}We couldn’t send your code. Try again later.{% endif %}{% elif issue == 'limit' %}{% if th %}กรุณารอ 10 นาทีแล้วลองใหม่{% else %}Wait ten minutes before trying again.{% endif %}{% else %}{% if th %}รหัสไม่ถูกต้องหรือหมดอายุแล้ว{% else %}That code is incorrect or expired.{% endif %}{% endif %}</p>{% endif %}
+  {% if issued %}
+  <form method="post" class="stack">{% csrf_token %}
+    <label>{% if th %}รหัส 8 หลัก ใช้ได้ 10 นาที{% else %}8-digit code · expires in ten minutes{% endif %}
+      <input name="code" class="field otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autofocus>
+    </label>
+    <button class="button primary" type="submit">{% if th %}ยืนยัน{% else %}Verify code{% endif %}</button>
+  </form>
+  {% endif %}
+  <form method="post">{% csrf_token %}
+    <button class="button {% if not issued %}primary{% endif %}" name="action" value="send">{% if issued %}{% if th %}ส่งรหัสใหม่{% else %}Send another code{% endif %}{% elif th %}ส่งรหัสทางอีเมล{% else %}Email me a code{% endif %}</button>
+  </form>
+  <a href="/account/">{% if th %}กลับไปหน้าบัญชี{% else %}Back to account{% endif %}</a>
+</section>
+{% endblock %}
